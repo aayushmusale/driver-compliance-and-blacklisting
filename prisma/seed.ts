@@ -9,31 +9,14 @@ import { PrismaClient } from "../src/generated/prisma/client";
 
 const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL! }) });
 
-const SITE = "BAJAJ CHAKAN PLANT 1";
-
 async function main() {
-  const cluster =
-    (await prisma.cluster.findFirst({ where: { name: "Cluster 1 (placeholder)" } })) ??
-    (await prisma.cluster.create({ data: { name: "Cluster 1 (placeholder)" } }));
-
-  const site = await prisma.site.upsert({
-    where: { name: SITE },
-    update: {},
-    create: { name: SITE, clusterId: cluster.id },
-  });
-
-  const users = [
-    { name: "DGM (placeholder)", role: "DGM" as const },
-    { name: "Senior Manager - Cluster 1 (placeholder)", role: "SENIOR_MANAGER" as const, clusterId: cluster.id },
-    { name: `Supervisor - ${SITE} (placeholder)`, role: "SUPERVISOR" as const, siteId: site.id },
-  ];
-  for (const u of users) {
-    const exists = await prisma.user.findFirst({ where: { name: u.name, role: u.role } });
-    if (!exists) await prisma.user.create({ data: u });
-  }
+  // Sites, supervisors, the Senior Manager and drivers come from the employee import (scripts/import-employees.ts).
+  // The seed only guarantees a cluster and a DGM exist, and never recreates anything that was renamed or replaced.
+  if (!(await prisma.cluster.count())) await prisma.cluster.create({ data: { name: "Cluster 1 (placeholder)" } });
+  if (!(await prisma.user.count({ where: { role: "DGM" } }))) await prisma.user.create({ data: { name: "DGM (placeholder)", role: "DGM" } });
 
   console.log(
-    `Seed OK: ${await prisma.cluster.count()} cluster, ${await prisma.site.count()} site, ${await prisma.user.count()} users, ${await prisma.driver.count()} drivers.`,
+    `Seed OK: ${await prisma.cluster.count()} cluster(s), ${await prisma.site.count()} sites, ${await prisma.user.count()} users, ${await prisma.driver.count()} drivers.`,
   );
 }
 
