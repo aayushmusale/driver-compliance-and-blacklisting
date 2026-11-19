@@ -45,6 +45,7 @@ enum NotificationKind {
   UNBLOCK
   CONCERN
   CONCERN_UPDATE
+  INCOMPLETE_PROFILE
 }
 
 model Cluster {
@@ -94,7 +95,7 @@ model Driver {
   id          Int       @id @default(autoincrement())
   driverCode  String    @unique @map("driver_code") // e.g. BCP1-0001
   name        String
-  phone       String                                // 10 digits (CHECK in migration)
+  phone       String?                               // 10 digits when present (CHECK in migration); missing for some imported drivers
   location    String                                // site location
   birthDate   DateTime? @map("birth_date") @db.Date
   blacklisted Boolean   @default(false)

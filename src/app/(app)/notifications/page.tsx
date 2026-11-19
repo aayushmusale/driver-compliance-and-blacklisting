@@ -4,7 +4,7 @@ import { openNotificationAction, readAllAction } from "@/app/actions";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
 
-const VARIANT = { EXPIRED: "danger", BLACKLIST: "danger", EXPIRING: "warning", CONCERN: "warning" } as const;
+const VARIANT = { EXPIRED: "danger", BLACKLIST: "danger", EXPIRING: "warning", CONCERN: "warning", INCOMPLETE_PROFILE: "warning" } as const;
 
 function Item({ n }: { n: any }) {
   return (

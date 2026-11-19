@@ -1,6 +1,6 @@
 import { ShieldCheck, LogOut } from "lucide-react";
 import { requireUser, roleLabel } from "@/lib/auth";
-import { openConcernCount, runExpiryCheck, unreadCount } from "@/lib/service";
+import { openConcernCount, runExpiryCheck, runProfileCheck, unreadCount } from "@/lib/service";
 import { Nav, type NavItem } from "@/components/nav";
 import { logout } from "../actions";
 
@@ -9,6 +9,7 @@ export const dynamic = "force-dynamic";
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
   await runExpiryCheck(); // simulates the scheduled daily check; idempotent
+  await runProfileCheck();
   const unread = await unreadCount(u);
   const where = u.site_name ?? u.cluster_name ?? "All sites";
   const items: NavItem[] = [

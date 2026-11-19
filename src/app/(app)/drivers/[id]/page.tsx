@@ -80,14 +80,14 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
             {u.role === "SUPERVISOR" && d.blacklisted && <span className="badge b-EXPIRED">Cannot be added to a site — blacklisted</span>}
             {u.role === "SUPERVISOR" && d.site_id && d.site_id !== u.site_id && <span className="mut">Active at {d.site_name}. Their supervisor must mark them inactive before you can add them.</span>}
           </div>
-          {(u.role === "DGM" || (u.role === "SUPERVISOR" && d.created_by === u.id)) && (
+          {svc.canEditDriver(u, d) && (
             <>
-              <hr /><h3>Correct driver details</h3>
+              <hr /><h3>{svc.canEditAllDetails(u, d) ? "Correct driver details" : "Add the missing contact number"}</h3>
               <form className="f" action={editDriverAction}>
                 <input type="hidden" name="id" value={d.id} />
-                <label>Name<input name="name" defaultValue={d.name} /></label>
-                <label>Phone<input name="phone" defaultValue={d.phone} /></label>
-                <label>Location<input name="location" defaultValue={d.location} /></label>
+                <label>Name<input name="name" defaultValue={d.name} readOnly={!svc.canEditAllDetails(u, d)} /></label>
+                <label>Phone<input name="phone" defaultValue={d.phone ?? ""} required inputMode="tel" /></label>
+                <label>Location<input name="location" defaultValue={d.location} readOnly={!svc.canEditAllDetails(u, d)} /></label>
                 <div><button className="ghost">Save correction</button></div>
               </form>
             </>

@@ -15,7 +15,7 @@ const dateOnly = (s: string) => new Date(s + "T00:00:00.000Z"); // @db.Date colu
 const isoDate = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 export type DriverRow = {
-  id: number; driver_code: string; name: string; phone: string; location: string; blacklisted: number; created_by: number | null;
+  id: number; driver_code: string; name: string; phone: string | null; location: string; blacklisted: number; created_by: number | null;
   birth_date: string | null; source: string;
   site_id: number | null; site_name: string | null; resp_site_id: number | null; resp_cluster_id: number | null;
   last_site_name: string | null; cluster_name: string | null;
@@ -159,15 +159,23 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
   }
 }
 
+/** DGM and the supervisor who added the driver can correct everything; a supervisor can also fill in a MISSING contact number at their own site. */
+export const canEditDriver = (u: User, d: DriverRow) =>
+  u.role === "DGM" || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
+export const canEditAllDetails = (u: User, d: DriverRow) => u.role === "DGM" || (u.role === "SUPERVISOR" && d.created_by === u.id);
+
 export async function updateDriverDetails(u: User, id: number, f: { name: string; phone: string; location: string }) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
-  if (!(u.role === "DGM" || (u.role === "SUPERVISOR" && d.created_by === u.id))) deny("You can only correct entries you added.");
+  if (!canEditDriver(u, d)) deny("You can only correct entries you added.");
   const phone = normalizePhone(f.phone);
-  if (!f.name.trim() || !f.location.trim()) deny("Name and location cannot be empty.");
+  // someone who may only complete a missing contact number cannot change the name or location
+  const name = canEditAllDetails(u, d) ? f.name.trim() : d.name, location = canEditAllDetails(u, d) ? f.location.trim() : d.location;
+  if (!name || !location) deny("Name and location cannot be empty.");
   if (!isValidPhone(phone)) deny(PHONE_MSG);
   await prisma.$transaction(async (tx) => {
-    await tx.driver.update({ where: { id }, data: { name: f.name.trim(), phone, location: f.location.trim() } });
-    await audit(u.id, "DRIVER_CORRECTED", id, `Name/phone/location corrected (was ${d.name}, ${d.phone}, ${d.location})`, tx);
+    await tx.driver.update({ where: { id }, data: { name, phone, location } });
+    await audit(u.id, "DRIVER_CORRECTED", id, `Name/phone/location corrected (was ${d.name}, ${d.phone ?? "no phone"}, ${d.location})`, tx);
+    await tx.notification.updateMany({ where: { driverId: id, kind: "INCOMPLETE_PROFILE" }, data: { read: true } }); // the profile is complete now
   });
 }
 
@@ -368,7 +376,7 @@ export function listConcerns(u: User) {
 }
 
 // ---------- notifications & daily expiry check ----------
-type Kind = "EXPIRED" | "EXPIRING" | "BLACKLIST" | "UNBLOCK" | "CONCERN" | "CONCERN_UPDATE";
+type Kind = "EXPIRED" | "EXPIRING" | "BLACKLIST" | "UNBLOCK" | "CONCERN" | "CONCERN_UPDATE" | "INCOMPLETE_PROFILE";
 
 /** Idempotent: the unique dedupe key means the same alert is never created twice. Returns how many were created (0 or 1). */
 export async function notify(userId: number, kind: Kind, message: string, driverId: number | null, key: string, db: Db = prisma): Promise<number> {
@@ -397,6 +405,28 @@ export async function runExpiryCheck(): Promise<number> {
       ? `License of ${r.name} EXPIRED ${-days} day(s) ago (${r.expiry}). Please renew and update the record.${tag}`
       : `License of ${r.name} expires in ${days} day(s) (${r.expiry}). Please arrange renewal and update the record.${tag}`;
     created += await notify(r.sup_id, st, msg, r.id, `exp:${r.id}:${r.expiry}:${st}`);
+  }
+  return created;
+}
+
+/**
+ * Idempotent. Tells each site's supervisor(s) about ACTIVE drivers whose profile is incomplete (no contact number).
+ * A site with no supervisor falls back to the Senior Manager of its cluster, then to the DGM, so the alert is never lost.
+ * Clears itself: saving the missing number marks the alert read (see updateDriverDetails).
+ */
+export async function runProfileCheck(): Promise<number> {
+  const rows = await prisma.$queryRaw<{ id: number; name: string; driver_code: string; site_id: number; site_name: string; cluster_id: number | null }[]>(Prisma.sql`
+    SELECT d.id, d.name, d.driver_code, s.id AS site_id, s.name AS site_name, s.cluster_id
+    FROM drivers d JOIN assignments a ON a.driver_id=d.id AND a.active JOIN sites s ON s.id=a.site_id
+    WHERE d.phone IS NULL AND NOT d.blacklisted`);
+  let created = 0;
+  for (const r of rows) {
+    let who = await prisma.user.findMany({ where: { role: "SUPERVISOR", siteId: r.site_id }, select: { id: true } });
+    let prefix = "";
+    if (!who.length && r.cluster_id) { who = await prisma.user.findMany({ where: { role: "SENIOR_MANAGER", clusterId: r.cluster_id }, select: { id: true } }); prefix = `[No supervisor at ${r.site_name}] `; }
+    if (!who.length) { who = await prisma.user.findMany({ where: { role: "DGM" }, select: { id: true } }); prefix = `[No supervisor or Senior Manager for ${r.site_name}] `; }
+    for (const w of who)
+      created += await notify(w.id, "INCOMPLETE_PROFILE", `${prefix}Profile of ${r.name} (${r.driver_code}) is incomplete: no contact number on record. Please get the number and enter it on the driver's page.`, r.id, `phone:${r.id}:${w.id}`);
   }
   return created;
 }
