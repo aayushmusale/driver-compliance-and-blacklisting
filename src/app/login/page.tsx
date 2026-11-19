@@ -1,5 +1,5 @@
 import { ShieldCheck, Crown, Briefcase, ClipboardCheck } from "lucide-react";
-import { db } from "@/lib/db";
+import { listUsers } from "@/lib/auth";
 import { loginAs } from "../actions";
 import { roleLabel } from "@/lib/auth";
 import { Spotlight, Aurora } from "@/components/ui/spotlight";
@@ -8,8 +8,8 @@ export const dynamic = "force-dynamic";
 
 const ICON = { DGM: Crown, SENIOR_MANAGER: Briefcase, SUPERVISOR: ClipboardCheck } as const;
 
-export default function Login() {
-  const users = db().prepare("SELECT u.*, s.name site_name, c.name cluster_name FROM users u LEFT JOIN sites s ON s.id=u.site_id LEFT JOIN clusters c ON c.id=u.cluster_id ORDER BY u.id").all() as any[];
+export default async function Login() {
+  const users = await listUsers();
   const groups = [
     { title: "Leadership", list: users.filter((u) => u.role !== "SUPERVISOR") },
     { title: "Site supervisors", list: users.filter((u) => u.role === "SUPERVISOR") },

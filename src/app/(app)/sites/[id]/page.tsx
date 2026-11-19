@@ -9,22 +9,22 @@ import { WARNING_DAYS } from "@/lib/status";
 
 export default async function SitePage({ params }: { params: Promise<{ id: string }> }) {
   const u = await requireUser();
-  const site = svc.getSite(Number((await params).id));
+  const site = await svc.getSite(Number((await params).id));
   if (!site) notFound();
   if (!svc.canViewSite(u, site)) return <div className="card"><h1>No access</h1><p>This site is outside your responsibility.</p></div>;
 
-  const drivers = svc.driversInSites([site.id]);
+  const drivers = await svc.driversInSites([site.id]);
   const rows = svc.driverRows(u, drivers);
-  const counts = { total: 0, EXPIRED: 0, EXPIRING: 0, PENDING: 0 };
+  const counts = { total: 0, EXPIRED: 0, EXPIRING: 0, UNVERIFIED: 0 };
   rows.filter((r) => r.active === "Active").forEach((r) => {
     counts.total++;
     if (r.license_status === "Expired") counts.EXPIRED++;
     else if (r.license_status === "Expiring soon") counts.EXPIRING++;
-    else if (r.license_status === "Pending verification") counts.PENDING++;
+    if (r.verification === "Unverified") counts.UNVERIFIED++;
   });
   const blacklisted = rows.filter((r) => r.blacklisted_n).length;
-  const concerns = svc.listConcerns(u).filter((c) => c.site_id === site.id);
-  const moves = svc.siteMovements(site.id);
+  const concerns = (await svc.listConcerns(u)).filter((c) => c.site_id === site.id);
+  const moves = await svc.siteMovements(site.id);
 
   return (
     <>
@@ -35,7 +35,7 @@ export default async function SitePage({ params }: { params: Promise<{ id: strin
         <Kpi v={counts.total} l="Active drivers" />
         <Kpi v={counts.EXPIRED} l="Licenses expired" tone="red" />
         <Kpi v={counts.EXPIRING} l={`Expiring within ${WARNING_DAYS} days`} tone="amber" />
-        <Kpi v={counts.PENDING} l="Pending verification" tone="gray" />
+        <Kpi v={counts.UNVERIFIED} l="Unverified licenses (no scan confirmed)" tone="gray" />
         <Kpi v={blacklisted} l="Blacklisted (last at this site)" tone="red" icon="ban" />
         <Kpi v={concerns.filter((c) => c.status === "OPEN").length} l="Open concerns" tone="amber" icon="concern" />
       </div>

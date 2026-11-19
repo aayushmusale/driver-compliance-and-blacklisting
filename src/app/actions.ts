@@ -21,8 +21,10 @@ async function run(back: string, fn: () => unknown | Promise<unknown>, okMsg?: s
     const q = okMsg ? `ok=${encodeURIComponent(okMsg)}` : "";
     dest += (dest.includes("?") ? "&" : "?") + q;
   } catch (e: any) {
-    if (!(e instanceof svc.Denied) && !String(e?.message).includes("UNIQUE")) throw e;
-    dest = back + (back.includes("?") ? "&" : "?") + "err=" + encodeURIComponent(e.message.includes("UNIQUE") ? "Driver is already active at a site." : e.message);
+    // P2002 = unique-constraint violation (e.g. the "one active site per driver" index when two people act at once)
+    const unique = e?.code === "P2002";
+    if (!(e instanceof svc.Denied) && !unique) throw e;
+    dest = back + (back.includes("?") ? "&" : "?") + "err=" + encodeURIComponent(unique ? "That record already exists, or the driver is already active at a site." : e.message);
   }
   revalidatePath("/", "layout");
   redirect(dest);
@@ -72,17 +74,17 @@ export async function resolveConcernAction(f: FormData) {
 }
 export async function runCheckAction() {
   await requireUser();
-  const c = svc.runExpiryCheck();
+  const c = await svc.runExpiryCheck();
   await run("/admin", () => c, `Daily expiry check done: ${c} new alert(s).`);
 }
 export async function openNotificationAction(f: FormData) {
   const u = await requireUser();
-  const driverId = svc.openNotification(u, n(f, "id"));
+  const driverId = await svc.openNotification(u, n(f, "id"));
   revalidatePath("/", "layout"); // refreshes the unread counter in the sidebar
   redirect(driverId ? `/drivers/${driverId}` : "/notifications");
 }
 export async function readAllAction() {
-  const u = await requireUser(); svc.markAllRead(u);
+  const u = await requireUser(); await svc.markAllRead(u);
   revalidatePath("/", "layout"); redirect("/notifications");
 }
 export async function moveSiteAction(f: FormData) {

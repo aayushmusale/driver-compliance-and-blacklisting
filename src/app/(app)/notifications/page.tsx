@@ -29,7 +29,7 @@ function Item({ n }: { n: any }) {
 
 export default async function Notifications() {
   const u = await requireUser();
-  const rows = myNotifications(u);
+  const rows = await myNotifications(u);
   const unread = rows.filter((n) => !n.read);
   const read = rows.filter((n) => n.read);
   return (

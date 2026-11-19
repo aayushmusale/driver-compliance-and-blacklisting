@@ -9,17 +9,19 @@ import { blacklistAction, concernAction, editDriverAction, joinAction, licenseAc
 export default async function DriverPage({ params, searchParams }: { params: Promise<{ id: string }>; searchParams: Promise<{ ok?: string; err?: string }> }) {
   const u = await requireUser();
   const { id } = await params; const { ok, err } = await searchParams;
-  const d = svc.getDriver(Number(id));
+  const d = await svc.getDriver(Number(id));
   if (!d) notFound();
   if (!svc.supervisorOwns(u, d))
     return <div className="card"><h1>No access</h1><p>This driver is not part of your site. To check whether someone is blacklisted, use <Link href="/check">Blacklist check</Link>.</p></div>;
   const full = svc.inScope(u, d);
   const own = svc.isOwnSiteDriver(u, d);
-  const remark = d.blacklisted ? svc.latestRemark(d.id) : null;
-  const bl = svc.blacklistHistory(d.id);
-  const sites = svc.siteHistory(d.id);
-  const lic = (await import("@/lib/db")).db().prepare("SELECT l.*, a.name added_name, v.name verified_name FROM licenses l LEFT JOIN users a ON a.id=l.added_by LEFT JOIN users v ON v.id=l.verified_by WHERE l.driver_id=?").get(d.id) as any;
-  const canViewDoc = full && lic?.file_path;
+  const [remark, bl, sites, lic] = await Promise.all([
+    d.blacklisted ? svc.latestRemark(d.id) : null,
+    svc.blacklistHistory(d.id),
+    svc.siteHistory(d.id),
+    svc.licenseDetail(d.id),
+  ]);
+  const canViewDoc = full && lic?.has_file;
 
   return (
     <>
@@ -49,7 +51,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
           <p>Number: <b>{full ? d.lic_number ?? "—" : maskLicense(d.lic_number)}</b><br />
             Expiry: <b>{d.lic_expiry ?? "—"}</b> {d.lic_expiry && <span className="mut">(alerts start {WARNING_DAYS} days before)</span>}<br />
             Added by: {lic?.added_name ?? "—"} · Verified by: {lic?.verified_name ?? "—"} {lic?.verified_at ? `(${new Date(lic.verified_at).toLocaleDateString()})` : ""}</p>
-          {canViewDoc && <p><a href={`/api/files/${d.id}`} target="_blank">📄 View license document ({lic.file_name})</a></p>}
+          {canViewDoc && <p><a href={`/api/files/${d.id}`} target="_blank">📄 View license document ({lic?.file_name})</a></p>}
           {!full && <p className="mut">Full license details and documents are visible to the driver's site and its Senior Manager.</p>}
           {(own || u.role === "DGM") && (
             <>

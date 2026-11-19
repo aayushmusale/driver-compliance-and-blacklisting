@@ -10,7 +10,7 @@ export default async function NewDriver({ searchParams }: { searchParams: Promis
   const u = await requireUser();
   const { q = "", err } = await searchParams;
   if (u.role !== "SUPERVISOR") return <div className="card">Only site supervisors add drivers.</div>;
-  const res = blacklistCheck(u, q);
+  const res = await blacklistCheck(u, q);
   const blocked = res.rows.some((r) => r.status === "BLACKLISTED");
   return (
     <>

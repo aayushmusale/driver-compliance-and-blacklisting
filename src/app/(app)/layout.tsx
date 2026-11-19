@@ -1,6 +1,6 @@
 import { ShieldCheck, LogOut } from "lucide-react";
 import { requireUser, roleLabel } from "@/lib/auth";
-import { runExpiryCheck, unreadCount } from "@/lib/service";
+import { openConcernCount, runExpiryCheck, unreadCount } from "@/lib/service";
 import { Nav, type NavItem } from "@/components/nav";
 import { logout } from "../actions";
 
@@ -8,14 +8,15 @@ export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
-  runExpiryCheck(); // simulates the scheduled daily check; idempotent
-  const unread = unreadCount(u);
+  await runExpiryCheck(); // simulates the scheduled daily check; idempotent
+  const unread = await unreadCount(u);
   const where = u.site_name ?? u.cluster_name ?? "All sites";
   const items: NavItem[] = [
     { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
     { href: "/drivers", label: u.role === "SUPERVISOR" ? "My site's drivers" : "Driver vault", icon: "drivers" },
     ...(u.role === "SUPERVISOR" ? [{ href: "/check", label: "Blacklist check", icon: "check" } as NavItem, { href: "/drivers/new", label: "Add driver", icon: "add" } as NavItem] : []),
-    { href: "/concerns", label: "Concerns", icon: "concerns" },
+    // DGM gets no concern notifications; the open-concern count on this item replaces them
+    { href: "/concerns", label: "Concerns", icon: "concerns", badge: u.role === "DGM" ? await openConcernCount(u) : 0 },
     { href: "/notifications", label: "Notifications", icon: "notifications", badge: unread },
     ...(u.role !== "SUPERVISOR" ? [{ href: "/audit", label: "Audit trail", icon: "audit" } as NavItem] : []),
     ...(u.role === "DGM" ? [{ href: "/admin", label: "Admin", icon: "admin" } as NavItem] : []),

@@ -8,7 +8,7 @@ export default async function Drivers({ searchParams }: { searchParams: Promise<
   const { q = "" } = await searchParams;
   const supervisor = u.role === "SUPERVISOR";
   // A site supervisor only ever receives their own site's drivers; the company vault is for Senior Managers and the DGM.
-  const rows = driverRows(u, supervisor ? driversInSites([u.site_id!]) : searchDrivers(q));
+  const rows = driverRows(u, supervisor ? await driversInSites([u.site_id!]) : await searchDrivers(q));
   return (
     <>
       <h1>{supervisor ? `Drivers of ${u.site_name}` : "Driver vault"}</h1>

@@ -7,7 +7,7 @@ import { Flash } from "@/components/ui";
 export default async function Concerns({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string; status?: string; site?: string }> }) {
   const u = await requireUser();
   const { ok, err, status = "", site = "" } = await searchParams;
-  const all = listConcerns(u);
+  const all = await listConcerns(u);
   const rows = all.filter((c) => (!status || c.status === status) && (!site || c.site_name === site));
   const sites = [...new Set(all.map((c) => c.site_name))];
   const reviewer = u.role !== "SUPERVISOR";

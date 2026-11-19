@@ -10,9 +10,9 @@ export default async function Dashboard() {
   if (u.role !== "SUPERVISOR" && !u.dashboard_access)
     return <div className="card"><h1>No dashboard access</h1><p>The DGM has not enabled dashboard access for your login. Please contact the DGM.</p></div>;
 
-  const o = overview(u);
-  const openConcerns = listConcerns(u).filter((c) => c.status === "OPEN");
-  const rows = driverRows(u, driversInSites(scopeSiteIds(u)));
+  const o = await overview(u);
+  const openConcerns = (await listConcerns(u)).filter((c) => c.status === "OPEN");
+  const rows = driverRows(u, await driversInSites(await scopeSiteIds(u)));
   const title = u.role === "DGM" ? "All sites" : u.role === "SENIOR_MANAGER" ? `${u.cluster_name} · my sites` : u.site_name;
 
   return (
@@ -23,7 +23,7 @@ export default async function Dashboard() {
         <Kpi v={o.tot.total} l="Active drivers" />
         <Kpi v={o.tot.EXPIRED} l="Licenses expired" tone="red" />
         <Kpi v={o.tot.EXPIRING} l={`Expiring within ${WARNING_DAYS} days`} tone="amber" />
-        <Kpi v={o.tot.PENDING} l="Pending verification" tone="gray" />
+        <Kpi v={o.tot.UNVERIFIED} l="Unverified licenses (no scan confirmed)" tone="gray" />
         <Kpi v={o.blacklisted.length} l="Blacklisted drivers" tone="red" icon="ban" />
         {u.role !== "SUPERVISOR" && <Kpi v={openConcerns.length} l="Open concerns" tone="amber" icon="concern" />}
       </div>
@@ -31,7 +31,7 @@ export default async function Dashboard() {
       {u.role !== "SUPERVISOR" && (
         <div className="card">
           <h2>Site-wise license status</h2>
-          <p className="leg mut"><span><i style={{ background: "#dc2626" }} />Expired</span><span><i style={{ background: "#f59e0b" }} />Expiring soon</span><span><i style={{ background: "#94a3b8" }} />Pending</span><span><i style={{ background: "#16a34a" }} />Valid</span>
+          <p className="leg mut"><span><i style={{ background: "#dc2626" }} />Expired</span><span><i style={{ background: "#f59e0b" }} />Expiring soon</span><span><i style={{ background: "#94a3b8" }} />No expiry date</span><span><i style={{ background: "#16a34a" }} />Valid</span>
             <span>· Click a site to open all its drivers and details</span></p>
           <SitesTable rows={o.siteRows} showCluster={u.role === "DGM"} />
         </div>

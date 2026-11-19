@@ -7,7 +7,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const u = await requireUser();
   const { ok, err } = await searchParams;
   if (u.role !== "DGM") return <div className="card">Admin is available to the DGM only.</div>;
-  const a = adminData();
+  const a = await adminData();
   return (
     <>
       <h1>Admin</h1>

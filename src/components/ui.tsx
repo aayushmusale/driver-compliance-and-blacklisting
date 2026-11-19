@@ -12,7 +12,12 @@ export function LicenseBadge({ expiry, verified }: { expiry?: string | null; ver
   const d = daysLeft(expiry);
   const extra = st === "EXPIRING" ? ` · ${d}d left` : st === "EXPIRED" ? ` · ${-d!}d ago` : "";
   const Icon = LIC_ICON[st];
-  return <Badge variant={LIC_VARIANT[st]}><Icon className="h-3 w-3" />{LICENSE_LABEL[st]}{extra}</Badge>;
+  return (
+    <span className="inline-flex flex-wrap items-center gap-1">
+      <Badge variant={LIC_VARIANT[st]}><Icon className="h-3 w-3" />{LICENSE_LABEL[st]}{extra}</Badge>
+      {!verified && <Badge variant="neutral" title="Not yet confirmed against a license scan">Unverified</Badge>}
+    </span>
+  );
 }
 
 export const BlacklistBadge = ({ on }: { on: number }) =>

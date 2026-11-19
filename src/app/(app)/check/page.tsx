@@ -6,7 +6,7 @@ import { CheckResults } from "@/components/check-results";
 export default async function Check({ searchParams }: { searchParams: Promise<{ q?: string; err?: string }> }) {
   const u = await requireUser();
   const { q = "", err } = await searchParams;
-  const res = blacklistCheck(u, q);
+  const res = await blacklistCheck(u, q);
   return (
     <>
       <h1>Blacklist check</h1>

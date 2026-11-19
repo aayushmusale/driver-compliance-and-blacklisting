@@ -2,14 +2,14 @@
 // Ready-made column sets so every driver / site table in the app is filterable in the same way.
 import { DataTable, type Col, type Preset } from "./data-table";
 
-const LICENSE = ["Valid", "Expiring soon", "Expired", "Pending verification"];
+const LICENSE = ["Valid", "Expiring soon", "Expired", "No expiry date"];
 const WINDOW = ["Already expired", "Within 30 days", "31-60 days", "61-180 days", "Over 180 days", "No expiry date"];
 
 export const DRIVER_PRESETS: Preset[] = [
-  { label: "Action needed", filters: { license_status: "Expired|Expiring soon|Pending verification" } },
+  { label: "Action needed", filters: { license_status: "Expired|Expiring soon" } },
   { label: "Expired", filters: { license_status: "Expired" } },
   { label: "Expiring soon", filters: { license_status: "Expiring soon" } },
-  { label: "Pending verification", filters: { license_status: "Pending verification" } },
+  { label: "Unverified", filters: { verification: "Unverified" } },
   { label: "Eligible", filters: { eligibility: "Eligible" } },
   { label: "Not eligible", filters: { eligibility: "Not eligible" } },
   { label: "Blacklisted", filters: { blacklist: "Blacklisted" } },
@@ -24,6 +24,7 @@ export function DriversTable({ rows, showSite = true, showCluster = false, pageS
     ...(showSite ? [{ key: "site", label: "Site", kind: "site", filter: "select" } as Col] : []),
     { key: "active", label: "At site", kind: "active", filter: "select", options: ["Active", "Inactive"] },
     { key: "license_status", label: "License", kind: "license", filter: "select", options: LICENSE },
+    { key: "verification", label: "Verification", filter: "select", options: ["Verified", "Unverified"] },
     { key: "expiry", label: "Expiry date", filter: "text" },
     { key: "expiry_window", label: "Expiry window", filter: "select", options: WINDOW, sortKey: "days" },
     { key: "lic_no", label: "License no.", kind: "mono", filter: "text" },
@@ -40,7 +41,7 @@ export function SitesTable({ rows, showCluster = true }: { rows: any[]; showClus
     { key: "total", label: "Active drivers", kind: "num", filter: "num" },
     { key: "EXPIRED", label: "Expired", kind: "num", filter: "num" },
     { key: "EXPIRING", label: "Expiring", kind: "num", filter: "num" },
-    { key: "PENDING", label: "Pending", kind: "num", filter: "num" },
+    { key: "UNVERIFIED", label: "Unverified", kind: "num", filter: "num" },
     { key: "blacklisted", label: "Blacklisted", kind: "num", filter: "num" },
     { key: "open_concerns", label: "Open concerns", kind: "num", filter: "num" },
     { key: "mix", label: "Mix", kind: "bar", filter: "none", sortKey: "EXPIRED" },
