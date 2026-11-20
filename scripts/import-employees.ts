@@ -307,7 +307,7 @@ async function main() {
       }
       const siteId = new Map<string, number>();
       for (const s of sites) {
-        const row = await tx.site.upsert({ where: { name: s.name }, update: { clusterId: cluster.id }, create: { name: s.name, clusterId: cluster.id } });
+        const row = await tx.site.upsert({ where: { name: s.name }, update: {}, create: { name: s.name, clusterId: cluster.id } });
         siteId.set(s.name, row.id);
       }
       for (const pl of plan) {
@@ -343,7 +343,7 @@ async function main() {
       if (sm.length === 1) {
         const smName = sm[0].name;
         const existing = (await tx.user.findFirst({ where: { role: "SENIOR_MANAGER", name: smName } })) ?? (await tx.user.findFirst({ where: { role: "SENIOR_MANAGER", name: { contains: "(placeholder)" } } }));
-        if (existing) await tx.user.update({ where: { id: existing.id }, data: { name: smName, clusterId: cluster.id } });
+        if (existing) { if (existing.name !== smName) await tx.user.update({ where: { id: existing.id }, data: { name: smName } }); } // cluster is managed in Admin, never reset here
         else await tx.user.create({ data: { name: smName, role: "SENIOR_MANAGER", clusterId: cluster.id } });
       }
       // profile alerts: every active driver with no contact number is reported to the site's supervisor(s)
