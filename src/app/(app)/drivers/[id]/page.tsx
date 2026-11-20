@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isTop } from "@/lib/roles";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import * as svc from "@/lib/service";
@@ -42,7 +43,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
           <span>Eligibility: <EligibilityBadge blacklisted={d.blacklisted} /></span>
           <span>Site: {d.site_name ? <span className="badge b-OK">Active at {d.site_name}</span> : <span className="badge b-NEUTRAL">Inactive (last: {d.last_site_name})</span>}</span>
         </div>
-        {(u.role === "DGM" || u.role === "SENIOR_MANAGER") && d.site_name && (
+        {(isTop(u) || u.role === "SENIOR_MANAGER") && d.site_name && (
           <p>Site supervisor{d.site_supervisors?.includes(",") ? "s" : ""}: <b>{d.site_supervisors ?? "— none assigned"}</b></p>
         )}
         <p className="mut">Phone {d.phone || "—"} · Location {d.location || "—"} · Cluster {d.cluster_name ?? "—"}</p>
@@ -56,7 +57,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
             Added by: {lic?.added_name ?? "—"} · Verified by: {lic?.verified_name ?? "—"} {lic?.verified_at ? `(${new Date(lic.verified_at).toLocaleDateString()})` : ""}</p>
           {canViewDoc && <p><a href={`/api/files/${d.id}`} target="_blank">📄 View license document ({lic?.file_name})</a></p>}
           {!full && <p className="mut">Full license details and documents are visible to the driver's site and its Senior Manager.</p>}
-          {(own || u.role === "DGM") && (
+          {(own || isTop(u)) && (
             <>
               <hr /><h3>Renew / update / verify license</h3>
               <form className="f" action={licenseAction}>
@@ -110,7 +111,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
         {svc.canBlacklist(u, d) && (
           <div className="card">
             <h2>{d.blacklisted ? "Unblock driver" : "Blacklist driver"}</h2>
-            <p className="mut">{u.role === "DGM" ? "As DGM you can act on any driver." : "You can act on drivers in your own cluster."} A remark is mandatory and is visible to supervisors at all sites.</p>
+            <p className="mut">{isTop(u) ? "As DGM/Admin you can act on any driver." : "You can act on drivers in your own cluster."} A remark is mandatory and is visible to supervisors at all sites.</p>
             <form className="f" action={blacklistAction}><input type="hidden" name="id" value={d.id} /><input type="hidden" name="mode" value={d.blacklisted ? "unblock" : "blacklist"} />
               <textarea name="remark" required placeholder="Remark (factual, professional)…" />
               <div><button className={d.blacklisted ? "" : "red"}>{d.blacklisted ? "Unblock" : "Blacklist — make ineligible"}</button></div></form>

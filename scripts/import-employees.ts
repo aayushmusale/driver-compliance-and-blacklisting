@@ -339,12 +339,26 @@ async function main() {
         const refs = (await tx.notification.count({ where: { userId: placeholder.id } })) + (await tx.concern.count({ where: { OR: [{ raisedBy: placeholder.id }, { routedTo: placeholder.id }] } })) + (await tx.driver.count({ where: { createdBy: placeholder.id } })) + (await tx.blacklistEvent.count({ where: { byUser: placeholder.id } })) + (await tx.audit.count({ where: { userId: placeholder.id } }));
         if (refs === 0) await tx.user.delete({ where: { id: placeholder.id } });
       }
-      for (const p of supPlan) await tx.user.create({ data: { name: p.name, role: "SUPERVISOR", siteId: siteId.get(p.site.name)! } });
+      // sign-in phone for supervisors (the sheet's mobile). Never reuses a number already held by another user.
+      const setPhone = async (userId: number, current: string | null, phone: string | null, who: string) => {
+        if (!phone || current) return;
+        const other = await tx.user.findFirst({ where: { phone, NOT: { id: userId } } });
+        if (other) { console.log(`  note: ${who} not given sign-in phone ${phone}: already used by ${other.name}`); return; }
+        await tx.user.update({ where: { id: userId }, data: { phone } });
+      };
+      for (const p of supPlan) {
+        const u = await tx.user.create({ data: { name: p.name, role: "SUPERVISOR", siteId: siteId.get(p.site.name)! } });
+        await setPhone(u.id, null, p.phone, p.name);
+      }
+      for (const p of supExisting) {
+        const u = await tx.user.findFirst({ where: { role: "SUPERVISOR", name: p.name } });
+        if (u) await setPhone(u.id, u.phone, p.phone, p.name);
+      }
       if (sm.length === 1) {
         const smName = sm[0].name;
         const existing = (await tx.user.findFirst({ where: { role: "SENIOR_MANAGER", name: smName } })) ?? (await tx.user.findFirst({ where: { role: "SENIOR_MANAGER", name: { contains: "(placeholder)" } } }));
-        if (existing) { if (existing.name !== smName) await tx.user.update({ where: { id: existing.id }, data: { name: smName } }); } // cluster is managed in Admin, never reset here
-        else await tx.user.create({ data: { name: smName, role: "SENIOR_MANAGER", clusterId: cluster.id } });
+        if (existing) { if (existing.name !== smName) await tx.user.update({ where: { id: existing.id }, data: { name: smName } }); await setPhone(existing.id, existing.phone, sm[0].phone, smName); } // cluster is managed in Admin, never reset here
+        else { const u = await tx.user.create({ data: { name: smName, role: "SENIOR_MANAGER", clusterId: cluster.id } }); await setPhone(u.id, null, sm[0].phone, smName); }
       }
       // profile alerts: every active driver with no contact number is reported to the site's supervisor(s)
       // (same rule and dedupe keys as runProfileCheck in the app, so the app never repeats them)

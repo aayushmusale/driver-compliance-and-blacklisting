@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { isTop } from "@/lib/roles";
 import { requireUser } from "@/lib/auth";
 import { overview, listConcerns, driversInSites, driverRows, scopeSiteIds } from "@/lib/service";
 import { Kpi } from "@/components/ui";
@@ -13,7 +14,7 @@ export default async function Dashboard() {
   const o = await overview(u);
   const openConcerns = (await listConcerns(u)).filter((c) => c.status === "OPEN");
   const rows = driverRows(u, await driversInSites(await scopeSiteIds(u)));
-  const title = u.role === "DGM" ? "All sites" : u.role === "SENIOR_MANAGER" ? `${u.cluster_name} · my sites` : u.site_name;
+  const title = isTop(u) ? "All sites" : u.role === "SENIOR_MANAGER" ? `${u.cluster_name} · my sites` : u.site_name;
 
   return (
     <>
@@ -33,13 +34,13 @@ export default async function Dashboard() {
           <h2>Site-wise license status</h2>
           <p className="leg mut"><span><i style={{ background: "#dc2626" }} />Expired</span><span><i style={{ background: "#f59e0b" }} />Expiring soon</span><span><i style={{ background: "#94a3b8" }} />No expiry date</span><span><i style={{ background: "#16a34a" }} />Valid</span>
             <span>· Click a site to open all its drivers and details</span></p>
-          <SitesTable rows={o.siteRows} showCluster={u.role === "DGM"} />
+          <SitesTable rows={o.siteRows} showCluster={isTop(u)} />
         </div>
       )}
 
       <div className="card">
-        <h2>{u.role === "SUPERVISOR" ? `Drivers at ${u.site_name}` : u.role === "DGM" ? "All drivers" : `Drivers in ${u.cluster_name}`} <span className="mut">({rows.length})</span></h2>
-        <DriversTable rows={rows} showSite={u.role !== "SUPERVISOR"} showCluster={u.role === "DGM"} />
+        <h2>{u.role === "SUPERVISOR" ? `Drivers at ${u.site_name}` : isTop(u) ? "All drivers" : `Drivers in ${u.cluster_name}`} <span className="mut">({rows.length})</span></h2>
+        <DriversTable rows={rows} showSite={u.role !== "SUPERVISOR"} showCluster={isTop(u)} />
       </div>
 
       {u.role !== "SUPERVISOR" && openConcerns.length > 0 && (

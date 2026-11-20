@@ -1,4 +1,5 @@
 import { prisma, Prisma, type Db } from "./prisma";
+import { isTop } from "./roles";
 import { putFile, deleteFile } from "./storage";
 import { licenseStatus, daysLeft, LICENSE_LABEL, WARNING_DAYS, licenseNoError, normalizePhone, isValidPhone, PHONE_MSG } from "./status";
 import type { User } from "./auth";
@@ -94,19 +95,19 @@ export const supervisorOwns = (u: User, d: DriverRow) => u.role !== "SUPERVISOR"
 /** Sites a user may see in dashboards. DGM: all. Senior Manager: own cluster. Supervisor: own site. */
 export async function scopeSiteIds(u: User): Promise<number[]> {
   if (u.role === "SUPERVISOR") return u.site_id ? [u.site_id] : [];
-  const sites = await prisma.site.findMany({ where: u.role === "DGM" ? {} : { clusterId: u.cluster_id ?? -1 }, select: { id: true } });
+  const sites = await prisma.site.findMany({ where: isTop(u) ? {} : { clusterId: u.cluster_id ?? -1 }, select: { id: true } });
   return sites.map((s) => s.id);
 }
 
 /** Can this user see the full detail (license number, documents) of the driver? */
 export function inScope(u: User, d: DriverRow): boolean {
-  if (u.role === "DGM") return true;
+  if (isTop(u)) return true;
   if (u.role === "SENIOR_MANAGER") return d.resp_cluster_id === u.cluster_id;
   return d.site_id === u.site_id;
 }
 
 export const canBlacklist = (u: User, d: DriverRow) =>
-  u.role === "DGM" || (u.role === "SENIOR_MANAGER" && d.resp_cluster_id === u.cluster_id);
+  isTop(u) || (u.role === "SENIOR_MANAGER" && d.resp_cluster_id === u.cluster_id);
 
 export const isOwnSiteDriver = (u: User, d: DriverRow) => u.role === "SUPERVISOR" && d.site_id === u.site_id;
 
@@ -162,8 +163,8 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
 
 /** DGM and the supervisor who added the driver can correct everything; a supervisor can also fill in a MISSING contact number at their own site. */
 export const canEditDriver = (u: User, d: DriverRow) =>
-  u.role === "DGM" || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
-export const canEditAllDetails = (u: User, d: DriverRow) => u.role === "DGM" || (u.role === "SUPERVISOR" && d.created_by === u.id);
+  isTop(u) || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
+export const canEditAllDetails = (u: User, d: DriverRow) => isTop(u) || (u.role === "SUPERVISOR" && d.created_by === u.id);
 
 export async function updateDriverDetails(u: User, id: number, f: { name: string; phone: string; location: string }) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
@@ -200,7 +201,7 @@ export async function latestDocument(driverId: number) {
 
 export async function saveLicense(u: User, id: number, number: string, expiry: string, confirm: boolean, file?: UploadedFile) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
-  if (!(isOwnSiteDriver(u, d) || u.role === "DGM")) deny("Only the supervisor of the driver's current site can update this license.");
+  if (!(isOwnSiteDriver(u, d) || isTop(u))) deny("Only the supervisor of the driver's current site can update this license.");
   const old = await prisma.license.findUnique({ where: { driverId: id } });
   if (number) {
     const licErr = licenseNoError(number.trim());
@@ -324,7 +325,7 @@ export async function raiseConcern(u: User, id: number, text: string) {
 
 /** Open concerns the user may act on. Drives the number on the sidebar "Concerns" item (DGM sees all clusters). */
 export async function openConcernCount(u: User): Promise<number> {
-  if (u.role === "DGM") return prisma.concern.count({ where: { status: "OPEN" } });
+  if (isTop(u)) return prisma.concern.count({ where: { status: "OPEN" } });
   if (u.role === "SENIOR_MANAGER") return prisma.concern.count({ where: { status: "OPEN", site: { clusterId: u.cluster_id ?? -1 } } });
   return 0;
 }
@@ -332,7 +333,7 @@ export async function openConcernCount(u: User): Promise<number> {
 export async function resolveConcern(u: User, cid: number, status: "RESOLVED" | "DISMISSED", note: string) {
   const c = await prisma.concern.findUnique({ where: { id: cid }, include: { site: true } });
   if (!c) deny("Concern not found.");
-  if (!(u.role === "DGM" || (u.role === "SENIOR_MANAGER" && c!.site.clusterId === u.cluster_id))) deny("This concern is not routed to you.");
+  if (!(isTop(u) || (u.role === "SENIOR_MANAGER" && c!.site.clusterId === u.cluster_id))) deny("This concern is not routed to you.");
   if (status !== "RESOLVED" && status !== "DISMISSED") deny("Invalid status.");
   if (!note.trim()) deny("Add a resolution note.");
   await prisma.$transaction(async (tx) => {
@@ -371,7 +372,7 @@ export function listConcerns(u: User) {
       c.created_at, c.resolved_at, d.name AS driver_name, d.driver_code, s.name AS site_name, r.name AS raised_name
     FROM concerns c JOIN drivers d ON d.id=c.driver_id JOIN sites s ON s.id=c.site_id JOIN users r ON r.id=c.raised_by`;
   const order = Prisma.sql`ORDER BY (c.status='OPEN') DESC, c.id DESC`;
-  if (u.role === "DGM") return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} ${order}`);
+  if (isTop(u)) return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} ${order}`);
   if (u.role === "SENIOR_MANAGER") return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} WHERE s.cluster_id=${u.cluster_id ?? -1} ${order}`);
   return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} WHERE c.site_id=${u.site_id ?? -1} ORDER BY c.id DESC`);
 }
@@ -493,7 +494,7 @@ export async function adminData() {
 }
 
 export async function moveSite(u: User, siteId: number, clusterId: number) {
-  if (u.role !== "DGM") deny("Only the DGM can change cluster mapping.");
+  if (!isTop(u)) deny("Only the DGM or Admin can change cluster mapping.");
   if (!Number.isInteger(siteId) || !Number.isInteger(clusterId)) deny("Choose a site and a cluster.");
   await prisma.$transaction(async (tx) => {
     await tx.site.update({ where: { id: siteId }, data: { clusterId } });
@@ -501,7 +502,7 @@ export async function moveSite(u: User, siteId: number, clusterId: number) {
   });
 }
 export async function setDashboardAccess(u: User, userId: number, on: boolean) {
-  if (u.role !== "DGM") deny("Only the DGM can change dashboard access.");
+  if (!isTop(u)) deny("Only the DGM or Admin can change dashboard access.");
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id: userId }, data: { dashboardAccess: on } });
     await audit(u.id, "DASHBOARD_ACCESS", null, `User ${userId} -> ${on ? "granted" : "revoked"}`, tx);
@@ -512,7 +513,7 @@ export type AuditRow = { id: number; at: Date; user_id: number | null; action: s
 export async function auditLog(u: User): Promise<AuditRow[]> {
   const base = Prisma.sql`SELECT a.id, a.at, a.user_id, a.action, a.driver_id, a.detail, u.name AS user_name, d.name AS driver_name
     FROM audit a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN drivers d ON d.id=a.driver_id`;
-  if (u.role === "DGM") return prisma.$queryRaw<AuditRow[]>(Prisma.sql`${base} ORDER BY a.id DESC LIMIT 200`);
+  if (isTop(u)) return prisma.$queryRaw<AuditRow[]>(Prisma.sql`${base} ORDER BY a.id DESC LIMIT 200`);
   // Senior Manager: only entries about drivers who belong to their own cluster
   const ids = (await driversInSites(await scopeSiteIds(u))).map((d) => d.id);
   if (!ids.length) return [];
@@ -558,7 +559,7 @@ export async function getSite(id: number) {
   return r[0];
 }
 export const canViewSite = (u: User, site: { id: number; cluster_id: number }) =>
-  u.role === "DGM" || (u.role === "SENIOR_MANAGER" && site.cluster_id === u.cluster_id) || (u.role === "SUPERVISOR" && site.id === u.site_id);
+  isTop(u) || (u.role === "SENIOR_MANAGER" && site.cluster_id === u.cluster_id) || (u.role === "SUPERVISOR" && site.id === u.site_id);
 
 export const siteMovements = (siteId: number) =>
   prisma.$queryRaw<{ id: number; driver_id: number; driver_name: string; active: boolean; from_date: string; to_date: string | null }[]>(Prisma.sql`

@@ -1,34 +1,38 @@
-import { cookies } from "next/headers";
+import { cache } from "react";
 import { redirect } from "next/navigation";
-import { prisma, Prisma } from "./prisma";
+import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
+import { resolveClerkUser } from "./identity";
 
+export type Role = "SUPERVISOR" | "SENIOR_MANAGER" | "DGM" | "ADMIN";
 export type User = {
-  id: number; name: string; role: "SUPERVISOR" | "SENIOR_MANAGER" | "DGM";
+  id: number; name: string; role: Role;
   site_id: number | null; cluster_id: number | null; dashboard_access: number;
   site_name?: string | null; cluster_name?: string | null;
 };
 
-const USER_SQL = Prisma.sql`
-  SELECT u.id, u.name, u.role::text AS role, u.site_id, u.cluster_id, u.dashboard_access::int AS dashboard_access,
-         s.name AS site_name, c.name AS cluster_name
-  FROM users u LEFT JOIN sites s ON s.id=u.site_id LEFT JOIN clusters c ON c.id=u.cluster_id`;
+/**
+ * The signed-in person, or null when not signed in OR signed in with an account we do not know ("not authorised").
+ * Only identifiers Clerk has VERIFIED are used to link a first-time login to a user row.
+ */
+export const currentUser = cache(async (): Promise<User | null> => {
+  const { userId } = await auth();
+  if (!userId) return null;
+  const c = await clerkCurrentUser();
+  if (!c) return null;
+  return resolveClerkUser(userId, {
+    phones: c.phoneNumbers.filter((p) => p.verification?.status === "verified").map((p) => p.phoneNumber),
+    emails: c.emailAddresses.filter((e) => e.verification?.status === "verified").map((e) => e.emailAddress),
+  });
+});
 
-/** All accounts, for the prototype user switcher on the login page. */
-export const listUsers = () => prisma.$queryRaw<User[]>(Prisma.sql`${USER_SQL} ORDER BY u.id`);
-
-// PROTOTYPE AUTH: a demo user switcher stored in a cookie. In the real build this is replaced by Clerk,
-// keeping this same local `users` table for roles, sites and clusters (Phase 3).
-export async function currentUser(): Promise<User | null> {
-  const id = Number((await cookies()).get("uid")?.value);
-  if (!Number.isInteger(id) || id <= 0) return null;
-  return (await prisma.$queryRaw<User[]>(Prisma.sql`${USER_SQL} WHERE u.id=${id}`))[0] ?? null;
-}
-
+/** Pages and server actions: signed out -> sign in; signed in but unknown -> "not authorised". */
 export async function requireUser(): Promise<User> {
+  const { userId } = await auth();
+  if (!userId) redirect("/sign-in");
   const u = await currentUser();
-  if (!u) redirect("/login");
+  if (!u) redirect("/not-authorised");
   return u;
 }
 
 export const roleLabel = (r: string) =>
-  r === "DGM" ? "DGM" : r === "SENIOR_MANAGER" ? "Senior Manager" : "Site Supervisor";
+  r === "ADMIN" ? "Admin" : r === "DGM" ? "DGM" : r === "SENIOR_MANAGER" ? "Senior Manager" : "Site Supervisor";

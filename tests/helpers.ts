@@ -33,14 +33,14 @@ export async function world() {
   const sB = await prisma.site.create({ data: { name: "Site B", clusterId: c1.id } });
   const sC = await prisma.site.create({ data: { name: "Site C", clusterId: c2.id } });
   const mk = (name: string, role: string, extra: object = {}) => prisma.user.create({ data: { name, role: role as any, ...extra } });
-  const [dgm, sm1, sm2, supA, supB, supC] = await Promise.all([
-    mk("DGM", "DGM"), mk("Senior Manager 1", "SENIOR_MANAGER", { clusterId: c1.id }), mk("Senior Manager 2", "SENIOR_MANAGER", { clusterId: c2.id }),
+  const [dgm, admin, sm1, sm2, supA, supB, supC] = await Promise.all([
+    mk("DGM", "DGM"), mk("Admin", "ADMIN"), mk("Senior Manager 1", "SENIOR_MANAGER", { clusterId: c1.id }), mk("Senior Manager 2", "SENIOR_MANAGER", { clusterId: c2.id }),
     mk("Supervisor A", "SUPERVISOR", { siteId: sA.id }), mk("Supervisor B", "SUPERVISOR", { siteId: sB.id }), mk("Supervisor C", "SUPERVISOR", { siteId: sC.id }),
   ]);
   return {
     clusters: { c1, c2 }, sites: { sA, sB, sC },
-    rows: { dgm, sm1, sm2, supA, supB, supC },
-    dgm: asUser(dgm), sm1: asUser(sm1, null, c1), sm2: asUser(sm2, null, c2),
+    rows: { dgm, admin, sm1, sm2, supA, supB, supC },
+    dgm: asUser(dgm), admin: asUser(admin), sm1: asUser(sm1, null, c1), sm2: asUser(sm2, null, c2),
     supA: asUser(supA, sA), supB: asUser(supB, sB), supC: asUser(supC, sC),
   };
 }

@@ -47,7 +47,7 @@ describe("who sees what", () => {
     expect((await svc.overview(w.sm1)).siteRows).toHaveLength(3);
     const admin = await svc.adminData();
     expect(admin.sites).toHaveLength(3);
-    expect(admin.users).toHaveLength(6);
+    expect(admin.users).toHaveLength(7);
   });
 });
 

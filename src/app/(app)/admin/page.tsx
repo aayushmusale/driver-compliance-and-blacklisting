@@ -1,4 +1,5 @@
 import { requireUser, roleLabel } from "@/lib/auth";
+import { isTop } from "@/lib/roles";
 import { adminData } from "@/lib/service";
 import { accessAction, moveSiteAction, runCheckAction } from "@/app/actions";
 import { Flash } from "@/components/ui";
@@ -6,7 +7,7 @@ import { Flash } from "@/components/ui";
 export default async function Admin({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const u = await requireUser();
   const { ok, err } = await searchParams;
-  if (u.role !== "DGM") return <div className="card">Admin is available to the DGM only.</div>;
+  if (!isTop(u)) return <div className="card">Admin is available to the DGM and Admin only.</div>;
   const a = await adminData();
   return (
     <>
@@ -34,7 +35,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           <tbody>{a.users.filter((x) => x.role !== "SUPERVISOR").map((x) => (
             <tr key={x.id}><td>{x.name}</td><td>{roleLabel(x.role)}</td><td>{x.cluster_name ?? "All"}</td>
               <td><form action={accessAction} className="row"><input type="hidden" name="uid" value={x.id} />
-                {x.dashboard_access ? <><span className="badge b-OK">Granted</span><button className="ghost" name="on" value="0" disabled={x.role === "DGM"}>Revoke</button></>
+                {x.dashboard_access ? <><span className="badge b-OK">Granted</span><button className="ghost" name="on" value="0" disabled={isTop(x)}>Revoke</button></>
                   : <><span className="badge b-EXPIRED">Revoked</span><button name="on" value="1">Grant</button></>}</form></td></tr>
           ))}</tbody></table>
         <p className="mut">Senior Managers see only their own cluster's sites; the DGM sees every site.</p>

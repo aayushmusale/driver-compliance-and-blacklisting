@@ -1,5 +1,4 @@
 "use server";
-import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { requireUser } from "@/lib/auth";
@@ -30,11 +29,6 @@ async function run(back: string, fn: () => unknown | Promise<unknown>, okMsg?: s
   redirect(dest);
 }
 
-export async function loginAs(f: FormData) {
-  (await cookies()).set("uid", s(f, "uid"), { httpOnly: true, path: "/" });
-  redirect("/dashboard");
-}
-export async function logout() { (await cookies()).delete("uid"); redirect("/login"); }
 
 export async function addDriverAction(f: FormData) {
   const u = await requireUser();
