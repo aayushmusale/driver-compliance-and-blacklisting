@@ -42,6 +42,9 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
           <span>Eligibility: <EligibilityBadge blacklisted={d.blacklisted} /></span>
           <span>Site: {d.site_name ? <span className="badge b-OK">Active at {d.site_name}</span> : <span className="badge b-NEUTRAL">Inactive (last: {d.last_site_name})</span>}</span>
         </div>
+        {(u.role === "DGM" || u.role === "SENIOR_MANAGER") && d.site_name && (
+          <p>Site supervisor{d.site_supervisors?.includes(",") ? "s" : ""}: <b>{d.site_supervisors ?? "— none assigned"}</b></p>
+        )}
         <p className="mut">Phone {d.phone || "—"} · Location {d.location || "—"} · Cluster {d.cluster_name ?? "—"}</p>
       </div>
 

@@ -18,7 +18,7 @@ export type DriverRow = {
   id: number; driver_code: string; name: string; phone: string | null; location: string; blacklisted: number; created_by: number | null;
   birth_date: string | null; source: string;
   site_id: number | null; site_name: string | null; resp_site_id: number | null; resp_cluster_id: number | null;
-  last_site_name: string | null; cluster_name: string | null;
+  last_site_name: string | null; cluster_name: string | null; site_supervisors: string | null;
   lic_number: string | null; lic_expiry: string | null; lic_verified: number | null; lic_file: string | null;
 };
 
@@ -28,6 +28,7 @@ SELECT d.id, d.driver_code, d.name, d.phone, d.location, d.blacklisted::int AS b
   a.site_id AS site_id, s.name AS site_name,
   COALESCE(a.site_id, (SELECT site_id FROM assignments WHERE driver_id=d.id ORDER BY id DESC LIMIT 1)) AS resp_site_id,
   rs.cluster_id AS resp_cluster_id, rc.name AS cluster_name, rs.name AS last_site_name,
+  (SELECT string_agg(su.name, ', ' ORDER BY su.name) FROM users su WHERE su.role='SUPERVISOR' AND su.site_id=a.site_id) AS site_supervisors,
   l.number AS lic_number, to_char(l.expiry,'YYYY-MM-DD') AS lic_expiry, (l.status='VERIFIED')::int AS lic_verified,
   (SELECT file_name FROM license_documents WHERE license_id=l.id AND s3_key IS NOT NULL ORDER BY id DESC LIMIT 1) AS lic_file
 FROM drivers d

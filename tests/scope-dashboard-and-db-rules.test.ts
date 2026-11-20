@@ -97,3 +97,14 @@ describe("rules the database enforces by itself (even if the app were bypassed)"
     await expect(prisma.blacklistEvent.create({ data: { driverId: d.id, action: "BLACKLIST", remark: "   ", byUser: w.rows.dgm.id, role: "DGM" } })).rejects.toThrow();
   });
 });
+
+describe("site supervisor on the driver record", () => {
+  it("is returned with the driver's active site, and is empty for an inactive driver", async () => {
+    const id = await svc.addDriver(w.supA, form());
+    expect((await svc.getDriver(id))!.site_supervisors).toBe("Supervisor A");
+    await prisma.user.create({ data: { name: "Another Supervisor", role: "SUPERVISOR", siteId: w.sites.sA.id } });
+    expect((await svc.getDriver(id))!.site_supervisors).toBe("Another Supervisor, Supervisor A");
+    await svc.releaseDriver(w.supA, id);
+    expect((await svc.getDriver(id))!.site_supervisors).toBeNull();
+  });
+});
