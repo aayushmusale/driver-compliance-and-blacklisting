@@ -1,14 +1,12 @@
 import { cva, type VariantProps } from "class-variance-authority";
 import { cn } from "@/lib/utils";
 
-const badgeVariants = cva("inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap", {
+// A status is a colored dot and a word, not a filled pill: lighter on the page, and the eye finds the exceptions.
+const tagVariants = cva("tag", {
   variants: {
-    variant: {
-      success: "bg-success-soft text-success", warning: "bg-warning-soft text-warning", danger: "bg-red-100 text-red-700",
-      solidDanger: "bg-destructive text-destructive-foreground shadow-sm", neutral: "bg-secondary text-slate-600",
-    },
+    variant: { success: "tag-success", warning: "tag-warning", danger: "tag-danger", solidDanger: "tag-solid", neutral: "tag-neutral" },
   },
   defaultVariants: { variant: "neutral" },
 });
-export const Badge = ({ className, variant, ...p }: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof badgeVariants>) =>
-  <span className={cn(badgeVariants({ variant }), className)} {...p} />;
+export const Badge = ({ className, variant, ...p }: React.HTMLAttributes<HTMLSpanElement> & VariantProps<typeof tagVariants>) =>
+  <span className={cn(tagVariants({ variant }), className)} {...p} />;

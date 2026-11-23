@@ -3,6 +3,7 @@ import { SignOutButton } from "@clerk/nextjs";
 import { auth } from "@clerk/nextjs/server";
 import { ShieldAlert } from "lucide-react";
 import { currentUser } from "@/lib/auth";
+import { AuthShell } from "@/components/auth-shell";
 
 export const dynamic = "force-dynamic";
 
@@ -11,16 +12,14 @@ export default async function NotAuthorised() {
   if (!userId) redirect("/sign-in");
   if (await currentUser()) redirect("/dashboard"); // a known user has no business here
   return (
-    <div className="grid min-h-screen place-items-center p-6">
-      <div className="card max-w-md text-center">
-        <ShieldAlert className="mx-auto h-10 w-10 text-primary" />
-        <h1 className="mt-3">Not authorised</h1>
-        <p className="mt-2">You are signed in, but this account is not registered for the Driver Compliance Platform, so you cannot open the application.</p>
-        <p className="mt-2 text-sm text-muted-foreground">Ask your administrator to add your mobile number or email address, then sign in again.</p>
-        <div className="mt-4 flex justify-center">
-          <SignOutButton redirectUrl="/sign-in"><button>Sign out</button></SignOutButton>
-        </div>
+    <AuthShell>
+      <div className="w-full max-w-sm">
+        <ShieldAlert className="h-9 w-9 text-primary" />
+        <h2 className="!mt-5 !text-2xl">Not authorised</h2>
+        <p className="mt-3">You are signed in, but this account is not registered for the Driver Compliance Platform, so the application stays closed.</p>
+        <p className="mut mt-3">Ask your administrator to add your email address, then sign in again.</p>
+        <div className="mt-8"><SignOutButton redirectUrl="/sign-in"><button>Sign out</button></SignOutButton></div>
       </div>
-    </div>
+    </AuthShell>
   );
 }

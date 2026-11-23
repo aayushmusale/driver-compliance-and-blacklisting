@@ -1,37 +1,45 @@
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { blacklistCheck } from "@/lib/service";
 import { addDriverAction } from "@/app/actions";
-import { Flash } from "@/components/ui";
+import { Flash, PageHeader, Section } from "@/components/ui";
 import { CheckResults } from "@/components/check-results";
 import { AddDriverForm } from "@/components/add-driver-form";
 
 export default async function NewDriver({ searchParams }: { searchParams: Promise<{ q?: string; err?: string }> }) {
   const u = await requireUser();
   const { q = "", err } = await searchParams;
-  if (u.role !== "SUPERVISOR") return <div className="card">Only site supervisors add drivers.</div>;
+  if (u.role !== "SUPERVISOR") return <PageHeader title="Add a driver">Only site supervisors add drivers.</PageHeader>;
   const res = await blacklistCheck(u, q);
   const blocked = res.rows.some((r) => r.status === "BLACKLISTED");
   return (
     <>
-      <h1>Add a driver to {u.site_name}</h1>
+      <PageHeader title={`Add a driver to ${u.site_name}`}>Every new driver starts with a blacklist check. Only a driver who is not already in the company vault is added as a new entry.</PageHeader>
       <Flash err={err} />
-      <div className="card">
-        <h2>Step 1 — Blacklist check (always first)</h2>
-        <p className="mut">Check the exact Driver ID, Driver Name or License Number. Blacklisted drivers cannot be added to any site.</p>
-        <form className="row"><input name="q" defaultValue={q} placeholder="Driver ID, Driver Name or License Number" style={{ width: 360 }} /><button>Check</button>{q && <Link href="/drivers/new">Clear</Link>}</form>
-        <div style={{ marginTop: ".8rem" }}><CheckResults q={q} rows={res.rows} error={res.error} /></div>
+
+      <div className="max-w-3xl">
+        <Section title="1. Blacklist check" meta="Always first" className="mt-0">
+          <form className="flex items-center gap-2" role="search">
+            <div className="relative flex-1">
+              <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+              <input name="q" defaultValue={q} placeholder="Driver ID, name or license number" aria-label="Driver ID, name or license number" className="!min-h-12 !pl-10 !text-base" />
+            </div>
+            <button className="!min-h-12 !px-6">Check</button>
+            {q && <Link href="/drivers/new" className="btn ghost !min-h-12">Clear</Link>}
+          </form>
+          <p className="mut mt-3">Use the exact Driver ID, name or license number. Blacklisted drivers cannot be added to any site.</p>
+          <div className="mt-6"><CheckResults q={q} rows={res.rows} error={res.error} /></div>
+        </Section>
+
+        {blocked ? (
+          <div className="msg err mt-12" role="alert"><span><b>A matching driver is blacklisted.</b> If this is a different person, change the search (for example the driver ID) and check again before adding.</span></div>
+        ) : (
+          <Section title="2. New driver and license" meta="For drivers not yet in the vault">
+            <AddDriverForm action={addDriverAction} defaultCode={/^\w+$/.test(q) ? q : ""} />
+          </Section>
+        )}
       </div>
-      {blocked ? (
-        <div className="card"><b>A matching driver is blacklisted.</b> If this is a different person, change the search (for example the driver ID) and check again before adding.</div>
-      ) : (
-        <div className="card">
-          <h2>Step 2 — New driver and license</h2>
-          <p className="mut">Only for a driver who is not already in the company vault. Existing drivers are added from the check results above.</p>
-          <AddDriverForm action={addDriverAction} defaultCode={/^\w+$/.test(q) ? q : ""} />
-          <p className="mut" style={{ marginTop: ".6rem" }}>OCR suggestions (next phase) will also need the supervisor's confirmation.</p>
-        </div>
-      )}
     </>
   );
 }

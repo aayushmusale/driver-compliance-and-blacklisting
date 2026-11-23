@@ -1,15 +1,16 @@
 import { SignIn } from "@clerk/nextjs";
 import { Suspense } from "react";
+import { AuthShell } from "@/components/auth-shell";
 import { ClerkLoadingSpinner, HardRedirectWhenSignedIn } from "@/components/auth-page-helpers";
 
 export default function SignInPage() {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center gap-4">
+    <AuthShell>
       <ClerkLoadingSpinner />
       <HardRedirectWhenSignedIn to="/dashboard" />
       <Suspense>
         <SignIn forceRedirectUrl="/dashboard" />
       </Suspense>
-    </div>
+    </AuthShell>
   );
 }
