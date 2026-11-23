@@ -1,5 +1,5 @@
 import { requireUser, roleLabel } from "@/lib/auth";
-import { isTop } from "@/lib/roles";
+import { isAdmin, isTop } from "@/lib/roles";
 import { adminData } from "@/lib/service";
 import { accessAction, moveSiteAction, runCheckAction } from "@/app/actions";
 import { Flash } from "@/components/ui";
@@ -7,7 +7,7 @@ import { Flash } from "@/components/ui";
 export default async function Admin({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const u = await requireUser();
   const { ok, err } = await searchParams;
-  if (!isTop(u)) return <div className="card">Admin is available to the DGM and Admin only.</div>;
+  if (!isAdmin(u)) return <div className="card">Admin is available to the Admin only.</div>;
   const a = await adminData();
   return (
     <>

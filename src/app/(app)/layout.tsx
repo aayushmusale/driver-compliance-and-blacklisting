@@ -1,6 +1,6 @@
 import { ShieldCheck } from "lucide-react";
 import { UserButton } from "@clerk/nextjs";
-import { isTop } from "@/lib/roles";
+import { isAdmin, isTop } from "@/lib/roles";
 import { requireUser, roleLabel } from "@/lib/auth";
 import { openConcernCount, runScheduledChecks, unreadCount } from "@/lib/service";
 import { Nav, type NavItem } from "@/components/nav";
@@ -19,8 +19,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     // DGM gets no concern notifications; the open-concern count on this item replaces them
     { href: "/concerns", label: "Concerns", icon: "concerns", badge: isTop(u) ? await openConcernCount(u) : 0 },
     { href: "/notifications", label: "Notifications", icon: "notifications", badge: unread },
-    ...(u.role !== "SUPERVISOR" ? [{ href: "/audit", label: "Audit trail", icon: "audit" } as NavItem] : []),
-    ...(isTop(u) ? [{ href: "/admin", label: "Admin", icon: "admin" } as NavItem] : []),
+    ...(isAdmin(u) ? [{ href: "/audit", label: "Audit trail", icon: "audit" } as NavItem] : []),
+    ...(isAdmin(u) ? [{ href: "/admin", label: "Admin", icon: "admin" } as NavItem] : []),
   ];
   return (
     <div className="min-h-screen lg:flex">

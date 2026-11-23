@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { isTop } from "@/lib/roles";
+import { isAdmin, isTop } from "@/lib/roles";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import * as svc from "@/lib/service";
@@ -57,7 +57,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
             Added by: {lic?.added_name ?? "—"} · Verified by: {lic?.verified_name ?? "—"} {lic?.verified_at ? `(${new Date(lic.verified_at).toLocaleDateString()})` : ""}</p>
           {canViewDoc && <p><a href={`/api/files/${d.id}`} target="_blank">📄 View license document ({lic?.file_name})</a></p>}
           {!full && <p className="mut">Full license details and documents are visible to the driver's site and its Senior Manager.</p>}
-          {(own || isTop(u)) && (
+          {(own || isAdmin(u)) && (
             <>
               <hr /><h3>Renew / update / verify license</h3>
               <form className="f" action={licenseAction}>

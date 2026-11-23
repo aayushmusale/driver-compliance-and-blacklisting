@@ -63,11 +63,12 @@ describe("adding a driver", () => {
 });
 
 describe("license update", () => {
-  it("only the driver's own site supervisor (or the DGM) can update it", async () => {
+  it("only the driver's own site supervisor (or the Admin) can update it; the DGM cannot", async () => {
     const id = await svc.addDriver(w.supA, form());
     await expect(svc.saveLicense(w.supB, id, "", "2031-01-01", true)).rejects.toThrow(/only the supervisor/i);
     await svc.saveLicense(w.supA, id, "", "2031-01-01", true);
-    await svc.saveLicense(w.dgm, id, "", "2032-01-01", true);
+    await expect(svc.saveLicense(w.dgm, id, "", "2032-01-01", true)).rejects.toThrow(/only the supervisor/i);
+    await svc.saveLicense(w.admin, id, "", "2032-01-01", true);
   });
 
   it("rejects a number that already belongs to another driver", async () => {

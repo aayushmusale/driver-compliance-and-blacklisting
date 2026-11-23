@@ -31,19 +31,19 @@ describe("who sees what", () => {
     expect(svc.driverRows(w.sm2, [d])[0].lic_no).toMatch(/^•••• 7439$/);
   });
 
-  it("audit trail: DGM sees everything, a Senior Manager only drivers of their cluster", async () => {
+  it("audit trail: only the Admin; DGM, Senior Managers and supervisors are refused", async () => {
     await svc.addDriver(w.supA, form());
     await svc.addDriver(w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
-    const dgm = await svc.auditLog(w.dgm), sm1 = await svc.auditLog(w.sm1);
-    expect(dgm.length).toBeGreaterThan(sm1.length);
-    expect(sm1.length).toBeGreaterThan(0);
-    expect(sm1.every((r) => r.driver_name === "RAVI KUMAR")).toBe(true);
+    expect((await svc.auditLog(w.admin)).length).toBeGreaterThan(3);
+    for (const u of [w.dgm, w.sm1, w.supA]) await expect(svc.auditLog(u)).rejects.toThrow(/Admin only/i);
   });
 
-  it("only the DGM can remap sites to clusters or change dashboard access", async () => {
-    await expect(svc.moveSite(w.sm1, w.sites.sC.id, w.clusters.c1.id)).rejects.toThrow(/only the DGM/i);
-    await expect(svc.setDashboardAccess(w.sm1, w.rows.sm2.id, false)).rejects.toThrow(/only the DGM/i);
-    await svc.moveSite(w.dgm, w.sites.sC.id, w.clusters.c1.id);
+  it("only the Admin can remap sites to clusters or change dashboard access (not the DGM)", async () => {
+    for (const u of [w.sm1, w.dgm]) {
+      await expect(svc.moveSite(u, w.sites.sC.id, w.clusters.c1.id)).rejects.toThrow(/only the Admin/i);
+      await expect(svc.setDashboardAccess(u, w.rows.sm2.id, false)).rejects.toThrow(/only the Admin/i);
+    }
+    await svc.moveSite(w.admin, w.sites.sC.id, w.clusters.c1.id);
     expect((await svc.overview(w.sm1)).siteRows).toHaveLength(3);
     const admin = await svc.adminData();
     expect(admin.sites).toHaveLength(3);

@@ -73,7 +73,27 @@ describe("ADMIN role", () => {
   });
 
   it("supervisors and Senior Managers still cannot do admin work", async () => {
-    await expect(svc.moveSite(w.sm1, w.sites.sC.id, w.clusters.c1.id)).rejects.toThrow(/only the DGM or Admin/i);
-    await expect(svc.setDashboardAccess(w.supA, w.rows.supB.id, false)).rejects.toThrow(/only the DGM or Admin/i);
+    await expect(svc.moveSite(w.sm1, w.sites.sC.id, w.clusters.c1.id)).rejects.toThrow(/only the Admin/i);
+    await expect(svc.setDashboardAccess(w.supA, w.rows.supB.id, false)).rejects.toThrow(/only the Admin/i);
+  });
+});
+
+describe("DGM: a Senior Manager's authority across every site, without audit or admin powers", () => {
+  it("sees all sites and drivers, and can blacklist any driver", async () => {
+    const id = await svc.addDriver(w.supA, form());
+    expect((await svc.overview(w.dgm)).siteRows).toHaveLength(3);
+    expect(svc.inScope(w.dgm, (await svc.getDriver(id))!)).toBe(true);
+    await svc.blacklist(w.dgm, id, "Unsafe driving");
+    expect((await svc.getDriver(id))!.blacklisted).toBe(1);
+  });
+
+  it("cannot correct a driver's details or licence, and has no audit trail or admin powers", async () => {
+    const id = await svc.addDriver(w.supA, form());
+    const d = (await svc.getDriver(id))!;
+    expect(svc.canEditDriver(w.dgm, d)).toBe(false);
+    expect(svc.canEditDriver(w.admin, d)).toBe(true);
+    await expect(svc.updateDriverDetails(w.dgm, id, { name: "X", phone: "9876500000", location: "Y" })).rejects.toThrow(/only correct/i);
+    await expect(svc.auditLog(w.dgm)).rejects.toThrow(/Admin only/i);
+    await expect(svc.moveSite(w.dgm, w.sites.sA.id, w.clusters.c2.id)).rejects.toThrow(/only the Admin/i);
   });
 });

@@ -1,5 +1,5 @@
 import { prisma, Prisma, type Db } from "./prisma";
-import { isTop } from "./roles";
+import { isAdmin, isTop } from "./roles";
 import { putFile, deleteFile } from "./storage";
 import { licenseStatus, daysLeft, LICENSE_LABEL, WARNING_DAYS, licenseNoError, normalizePhone, isValidPhone, PHONE_MSG } from "./status";
 import type { User } from "./auth";
@@ -163,8 +163,8 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
 
 /** DGM and the supervisor who added the driver can correct everything; a supervisor can also fill in a MISSING contact number at their own site. */
 export const canEditDriver = (u: User, d: DriverRow) =>
-  isTop(u) || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
-export const canEditAllDetails = (u: User, d: DriverRow) => isTop(u) || (u.role === "SUPERVISOR" && d.created_by === u.id);
+  isAdmin(u) || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
+export const canEditAllDetails = (u: User, d: DriverRow) => isAdmin(u) || (u.role === "SUPERVISOR" && d.created_by === u.id);
 
 export async function updateDriverDetails(u: User, id: number, f: { name: string; phone: string; location: string }) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
@@ -201,7 +201,7 @@ export async function latestDocument(driverId: number) {
 
 export async function saveLicense(u: User, id: number, number: string, expiry: string, confirm: boolean, file?: UploadedFile) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
-  if (!(isOwnSiteDriver(u, d) || isTop(u))) deny("Only the supervisor of the driver's current site can update this license.");
+  if (!(isOwnSiteDriver(u, d) || isAdmin(u))) deny("Only the supervisor of the driver's current site (or the Admin) can update this license.");
   const old = await prisma.license.findUnique({ where: { driverId: id } });
   if (number) {
     const licErr = licenseNoError(number.trim());
@@ -507,7 +507,7 @@ export async function adminData() {
 }
 
 export async function moveSite(u: User, siteId: number, clusterId: number) {
-  if (!isTop(u)) deny("Only the DGM or Admin can change cluster mapping.");
+  if (!isAdmin(u)) deny("Only the Admin can change cluster mapping.");
   if (!Number.isInteger(siteId) || !Number.isInteger(clusterId)) deny("Choose a site and a cluster.");
   await prisma.$transaction(async (tx) => {
     await tx.site.update({ where: { id: siteId }, data: { clusterId } });
@@ -515,7 +515,7 @@ export async function moveSite(u: User, siteId: number, clusterId: number) {
   });
 }
 export async function setDashboardAccess(u: User, userId: number, on: boolean) {
-  if (!isTop(u)) deny("Only the DGM or Admin can change dashboard access.");
+  if (!isAdmin(u)) deny("Only the Admin can change dashboard access.");
   await prisma.$transaction(async (tx) => {
     await tx.user.update({ where: { id: userId }, data: { dashboardAccess: on } });
     await audit(u.id, "DASHBOARD_ACCESS", null, `User ${userId} -> ${on ? "granted" : "revoked"}`, tx);
@@ -524,13 +524,9 @@ export async function setDashboardAccess(u: User, userId: number, on: boolean) {
 
 export type AuditRow = { id: number; at: Date; user_id: number | null; action: string; driver_id: number | null; detail: string | null; user_name: string | null; driver_name: string | null };
 export async function auditLog(u: User): Promise<AuditRow[]> {
-  const base = Prisma.sql`SELECT a.id, a.at, a.user_id, a.action, a.driver_id, a.detail, u.name AS user_name, d.name AS driver_name
-    FROM audit a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN drivers d ON d.id=a.driver_id`;
-  if (isTop(u)) return prisma.$queryRaw<AuditRow[]>(Prisma.sql`${base} ORDER BY a.id DESC LIMIT 200`);
-  // Senior Manager: only entries about drivers who belong to their own cluster
-  const ids = (await driversInSites(await scopeSiteIds(u))).map((d) => d.id);
-  if (!ids.length) return [];
-  return prisma.$queryRaw<AuditRow[]>(Prisma.sql`${base} WHERE a.driver_id IN (${Prisma.join(ids)}) ORDER BY a.id DESC LIMIT 200`);
+  if (!isAdmin(u)) deny("The audit trail is available to the Admin only.");
+  return prisma.$queryRaw<AuditRow[]>(Prisma.sql`SELECT a.id, a.at, a.user_id, a.action, a.driver_id, a.detail, u.name AS user_name, d.name AS driver_name
+    FROM audit a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN drivers d ON d.id=a.driver_id ORDER BY a.id DESC LIMIT 200`);
 }
 
 // ---------- filterable table rows (plain, serialisable objects for the client DataTable) ----------
