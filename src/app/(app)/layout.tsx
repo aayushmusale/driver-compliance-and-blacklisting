@@ -1,5 +1,5 @@
-import { ShieldCheck } from "lucide-react";
-import { UserButton } from "@clerk/nextjs";
+import { LogOut, ShieldCheck } from "lucide-react";
+import { SignOutButton, UserButton } from "@clerk/nextjs";
 import { requireUser, roleLabel } from "@/lib/auth";
 import { isAdmin, isTop } from "@/lib/roles";
 import { openConcernCount, runScheduledChecks, unreadCount } from "@/lib/service";
@@ -35,12 +35,17 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     ...(isAdmin(u) ? [{ href: "/admin", label: "Admin", icon: "admin" } as NavItem] : []),
   ];
   const who = (
-    <div className="flex items-center gap-3 border-t border-white/10 pt-4">
-      <UserButton />
-      <div className="min-w-0 leading-tight">
-        <div className="truncate text-sm font-medium text-white">{u.name}</div>
-        <div className="truncate text-xs text-white/55">{roleLabel(u.role)} · {where}</div>
+    <div className="border-t border-white/10 pt-4">
+      <div className="flex items-center gap-3">
+        <UserButton />
+        <div className="min-w-0 leading-tight">
+          <div className="truncate text-sm font-medium text-white">{u.name}</div>
+          <div className="truncate text-xs text-white/55">{roleLabel(u.role)} · {where}</div>
+        </div>
       </div>
+      <SignOutButton redirectUrl="/sign-in">
+        <button type="button" className="plain mt-4 !flex !w-full !items-center !justify-start !gap-2 !rounded-lg !px-3 !py-2 !text-sm !font-medium !text-white/65 hover:!bg-white/[0.06] hover:!text-white"><LogOut className="h-4 w-4" />Sign out</button>
+      </SignOutButton>
     </div>
   );
   return (
