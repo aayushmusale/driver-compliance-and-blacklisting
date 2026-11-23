@@ -433,6 +433,19 @@ export async function runProfileCheck(): Promise<number> {
   return created;
 }
 
+/**
+ * Runs the expiry and incomplete-profile checks at most once per `minMs` (default 10 minutes) per server process, so
+ * normal page navigation is not slowed down by them. Both checks are idempotent. Phase 6 replaces this with a scheduler.
+ * Returns how many alerts were created (0 when skipped).
+ */
+export async function runScheduledChecks(minMs = 10 * 60 * 1000): Promise<number> {
+  const g = globalThis as unknown as { __lastChecks?: number };
+  if (Date.now() - (g.__lastChecks ?? 0) < minMs) return 0;
+  g.__lastChecks = Date.now();
+  try { return (await runExpiryCheck()) + (await runProfileCheck()); }
+  catch (e) { g.__lastChecks = 0; throw e; } // a failed run must not delay the next attempt
+}
+
 export const myNotifications = (u: User) =>
   prisma.$queryRaw<{ id: number; user_id: number; kind: string; message: string; driver_id: number | null; read: boolean; created_at: Date }[]>(Prisma.sql`
     SELECT id, user_id, kind::text AS kind, message, driver_id, "read", created_at FROM notifications

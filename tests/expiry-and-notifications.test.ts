@@ -127,3 +127,14 @@ describe("incomplete profile (driver without a contact number)", () => {
     await expect(svc.updateDriverDetails(w.supA, d.id, { name: "Z", phone: "9876500001", location: "Y" })).rejects.toThrow(/only correct/i);
   });
 });
+
+describe("scheduled checks are throttled so page navigation stays fast", () => {
+  it("runs once, then skips until the interval has passed", async () => {
+    await svc.addDriver(w.supA, form({ code: "D1", number: "MH1420090000001", expiry: inDays(-5) }));
+    (globalThis as any).__lastChecks = 0;
+    expect(await svc.runScheduledChecks(60_000)).toBe(1);
+    await svc.addDriver(w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-6) }));
+    expect(await svc.runScheduledChecks(60_000)).toBe(0); // skipped: too soon
+    expect(await svc.runScheduledChecks(0)).toBe(1); // interval over: picks up the new one
+  });
+});

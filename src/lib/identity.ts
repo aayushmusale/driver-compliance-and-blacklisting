@@ -21,9 +21,15 @@ export const userById = async (id: number): Promise<User | null> =>
  * 2. First login: the verified phone/email matches EXACTLY ONE user who is not linked to anyone else -> link and return.
  * 3. Anything else (no match, several matches, row already linked to a different Clerk account) -> null = not authorised.
  */
-export async function resolveClerkUser(clerkId: string, ident: ClerkIdentity): Promise<User | null> {
+/** Fast path: the Clerk id is already stored on a user row (one local query, no call to Clerk). */
+export async function findLinkedUser(clerkId: string): Promise<User | null> {
   const linked = await prisma.user.findUnique({ where: { externalAuthId: clerkId }, select: { id: true } });
-  if (linked) return userById(linked.id);
+  return linked ? userById(linked.id) : null;
+}
+
+export async function resolveClerkUser(clerkId: string, ident: ClerkIdentity): Promise<User | null> {
+  const known = await findLinkedUser(clerkId);
+  if (known) return known;
 
   const phones = [...new Set(ident.phones.map(normalizePhone).filter(isValidPhone))];
   const emails = [...new Set(ident.emails.map(normalizeEmail).filter(Boolean))];

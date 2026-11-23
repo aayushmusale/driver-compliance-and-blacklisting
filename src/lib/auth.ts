@@ -1,7 +1,7 @@
 import { cache } from "react";
 import { redirect } from "next/navigation";
 import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
-import { resolveClerkUser } from "./identity";
+import { findLinkedUser, resolveClerkUser } from "./identity";
 
 export type Role = "SUPERVISOR" | "SENIOR_MANAGER" | "DGM" | "ADMIN";
 export type User = {
@@ -17,6 +17,9 @@ export type User = {
 export const currentUser = cache(async (): Promise<User | null> => {
   const { userId } = await auth();
   if (!userId) return null;
+  // Known account: one local query. Clerk's own API (about 0.5 s per call) is only needed for a first-time login.
+  const known = await findLinkedUser(userId);
+  if (known) return known;
   const c = await clerkCurrentUser();
   if (!c) return null;
   return resolveClerkUser(userId, {

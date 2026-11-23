@@ -2,15 +2,14 @@ import { ShieldCheck } from "lucide-react";
 import { UserButton } from "@clerk/nextjs";
 import { isTop } from "@/lib/roles";
 import { requireUser, roleLabel } from "@/lib/auth";
-import { openConcernCount, runExpiryCheck, runProfileCheck, unreadCount } from "@/lib/service";
+import { openConcernCount, runScheduledChecks, unreadCount } from "@/lib/service";
 import { Nav, type NavItem } from "@/components/nav";
 
 export const dynamic = "force-dynamic";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const u = await requireUser();
-  await runExpiryCheck(); // simulates the scheduled daily check; idempotent
-  await runProfileCheck();
+  await runScheduledChecks(); // stands in for the scheduled daily check; throttled and idempotent
   const unread = await unreadCount(u);
   const where = u.site_name ?? u.cluster_name ?? "All sites";
   const items: NavItem[] = [
