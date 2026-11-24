@@ -37,8 +37,12 @@ describe("the template", () => {
   it("has exactly one dropdown rule each for Role, Site and Cluster, with no overlapping ranges (Excel drops dropdowns from overlapping rules)", async () => {
     const zip = await JSZip.loadAsync(await buildStaffTemplate(["Site A", "Site B"], ["Cluster 1"]));
     const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
-    const rules = [...xml.matchAll(/<dataValidation [^>]*sqref="([^"]+)"[^>]*><formula1>([^<]+)<\/formula1>/g)].map((m) => [m[1], m[2]]);
-    expect(rules).toEqual([["B2:B301", "Lists!$A$2:$A$4"], ["E2:E301", "Lists!$B$2:$B$3"], ["F2:F301", "Lists!$C$2:$C$2"]]);
+    const rules = [...xml.matchAll(/<dataValidation [^>]*sqref="([^"]+)"[^>]*><formula1>([^<]+)<\/formula1>/g)].map((m) => [m[1], m[2].replace(/&quot;/g, '"')]);
+    expect(rules).toEqual([["B2:B301", '"SUPERVISOR,SENIOR_MANAGER,DGM"'], ["E2:E301", "SiteList"], ["F2:F301", "ClusterList"]]);
+    // the named ranges the Site and Cluster dropdowns use must exist in the workbook and cover the lists
+    const book = await zip.file("xl/workbook.xml")!.async("string");
+    expect(book).toContain('<definedName name="SiteList">Lists!$B$2:$B$3</definedName>');
+    expect(book).toContain('<definedName name="ClusterList">Lists!$C$2</definedName>');
   });
 
   it("is accepted by the reader as an empty sheet, with a clear message", async () => {

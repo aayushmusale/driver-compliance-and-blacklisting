@@ -48,9 +48,13 @@ export async function buildStaffTemplate(sites: string[], clusters: string[]): P
   // damaged file and answers by silently dropping the dropdowns.
   const dropdown = (range: string, list: string, title: string, error: string) =>
     (ws as any).dataValidations.add(range, /* exceljs: range-level API, missing from its typings */  { type: "list", allowBlank: true, formulae: [list], showErrorMessage: true, errorTitle: title, error });
-  dropdown("B2:B301", `Lists!$A$2:$A$${last(STAFF_ROLES.length)}`, "Role", "Choose SUPERVISOR, SENIOR_MANAGER or DGM.");
-  dropdown("E2:E301", `Lists!$B$2:$B$${last(sites.length)}`, "Site", "Choose a site from the list.");
-  dropdown("F2:F301", `Lists!$C$2:$C$${last(clusters.length)}`, "Cluster", "Choose a cluster from the list.");
+  // Role is an inline list; Site and Cluster point at NAMED ranges on the Lists sheet. Named ranges are the most widely
+  // supported way to feed a dropdown from another sheet (Excel, older Excel versions, Excel Online, LibreOffice).
+  wb.definedNames.add(`Lists!$B$2:$B$${last(sites.length)}`, "SiteList");
+  wb.definedNames.add(`Lists!$C$2:$C$${last(clusters.length)}`, "ClusterList");
+  dropdown("B2:B301", `"${STAFF_ROLES.join(",")}"`, "Role", "Choose SUPERVISOR, SENIOR_MANAGER or DGM.");
+  dropdown("E2:E301", "SiteList", "Site", "Choose a site from the list (see the Lists sheet).");
+  dropdown("F2:F301", "ClusterList", "Cluster", "Choose a cluster from the list (see the Lists sheet).");
 
   const help = wb.addWorksheet("Instructions");
   help.columns = [{ width: 24 }, { width: 100 }];
@@ -66,6 +70,7 @@ export async function buildStaffTemplate(sites: string[], clusters: string[]): P
     ["", ""],
     ["Existing people", "If a person with the same name and role (and site or cluster) is already in the system without an email, the sheet adds their email and number to that record instead of creating a duplicate."],
     ["If someone is waiting", "If the person already asked for access with the same email, importing the sheet grants it and closes the request."],
+    ["Dropdowns", "Role, Site and Cluster have dropdowns: click the cell and use the small arrow. If you see no arrow, click Enable Editing on the yellow bar at the top of Excel (a downloaded file opens in Protected View first), or type the value exactly as it appears on the Lists sheet."],
     ["Checking first", "After you upload, you see a preview. Nothing is saved until you press Import. If any row has a problem, nothing is imported; fix the rows named in the list and upload again."],
     ["Limits", "Use this .xlsx file, keep the header row as it is, at most 500 people per upload. Do not add or rename columns."],
   ];
