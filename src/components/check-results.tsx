@@ -1,16 +1,16 @@
 import Link from "next/link";
-import { Ban, CheckCircle2, Info, Users } from "lucide-react";
+import { Ban, CheckCircle2, Users } from "lucide-react";
 import type { CheckRow } from "@/lib/service";
 import { joinAction } from "@/app/actions";
 
-/** Blacklist-check results for a site supervisor: status only, never another site's driver record. */
+/** Blacklist-check results: status and remark, with a button to add an available driver to your site. */
 export function CheckResults({ q, rows, error }: { q: string; rows: CheckRow[]; error?: string }) {
   if (!q) return null;
   if (error) return <div className="msg err" role="alert">{error}</div>;
   if (rows.length === 0)
     return (
       <div className="msg ok"><CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
-        <span>No driver with the Driver ID, name or license number &ldquo;{q}&rdquo; exists in the company vault, so this driver is not blacklisted. Check the spelling, then add the driver as a new entry.</span></div>
+        <span>No driver with the Driver ID, name or license number &ldquo;{q}&rdquo; exists in the company vault, so this driver is not blacklisted. Check the spelling. If the driver should be in the vault, ask the Admin to add them.</span></div>
     );
   return (
     <div>
@@ -43,7 +43,6 @@ export function CheckResults({ q, rows, error }: { q: string; rows: CheckRow[]; 
           )
         )}
       </ul>
-      <p className="mut mt-4 flex items-start gap-2"><Info className="mt-0.5 h-4 w-4 shrink-0" />Only blacklist status is shown for drivers outside your site. Their other details are not visible to you.</p>
     </div>
   );
 }

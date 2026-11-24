@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import * as svc from "@/lib/service";
 import type { User } from "@/lib/auth";
 
 export { prisma };
@@ -67,3 +68,9 @@ export async function importedDriver(siteId: number, over: { code?: string; name
     },
   });
 }
+
+/**
+ * Test fixture: a driver at the given person's site. Drivers are added by the Admin only (site supervisors cannot), so the Admin
+ * adds them and the site comes from whoever the test names (a supervisor's site).
+ */
+export const addDriver = (w: World, at: { site_id: number | null }, f: ReturnType<typeof form>) => svc.addDriver(w.admin, { ...f, siteId: at.site_id! });

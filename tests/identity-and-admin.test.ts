@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
 import { resolveClerkUser } from "@/lib/identity";
-import { form, prisma, world, type World } from "./helpers";
+import { addDriver, form, prisma, world, type World } from "./helpers";
 
 let w: World;
 beforeEach(async () => { w = await world(); });
@@ -56,14 +56,14 @@ describe("linking a Clerk login to a user (anyone else is not authorised)", () =
 
 describe("ADMIN role", () => {
   it("sees every site and every driver, like the top of the hierarchy", async () => {
-    await svc.addDriver(w.supA, form());
+    await addDriver(w, w.supA, form());
     expect((await svc.overview(w.admin)).siteRows).toHaveLength(3);
     expect((await svc.driversInSites(await svc.scopeSiteIds(w.admin))).length).toBe(1);
     expect(svc.inScope(w.admin, (await svc.getDriver(1))!)).toBe(true);
   });
 
   it("can blacklist any driver, resolve concerns and change cluster mapping and dashboard access", async () => {
-    const id = await svc.addDriver(w.supA, form());
+    const id = await addDriver(w, w.supA, form());
     await svc.raiseConcern(w.supA, id, "A concern");
     expect(await svc.openConcernCount(w.admin)).toBe(1);
     await svc.blacklist(w.admin, id, "Unsafe driving");
@@ -80,7 +80,7 @@ describe("ADMIN role", () => {
 
 describe("DGM: a Senior Manager's authority across every site, without audit or admin powers", () => {
   it("sees all sites and drivers, and can blacklist any driver", async () => {
-    const id = await svc.addDriver(w.supA, form());
+    const id = await addDriver(w, w.supA, form());
     expect((await svc.overview(w.dgm)).siteRows).toHaveLength(3);
     expect(svc.inScope(w.dgm, (await svc.getDriver(id))!)).toBe(true);
     await svc.blacklist(w.dgm, id, "Unsafe driving");
@@ -88,7 +88,7 @@ describe("DGM: a Senior Manager's authority across every site, without audit or 
   });
 
   it("cannot correct a driver's details or licence, and has no audit trail or admin powers", async () => {
-    const id = await svc.addDriver(w.supA, form());
+    const id = await addDriver(w, w.supA, form());
     const d = (await svc.getDriver(id))!;
     expect(svc.canEditDriver(w.dgm, d)).toBe(false);
     expect(svc.canEditDriver(w.admin, d)).toBe(true);

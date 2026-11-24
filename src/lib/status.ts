@@ -54,4 +54,3 @@ export function normalizePhone(p: string): string {
 export const PHONE_MSG = "Contact number must be exactly 10 digits.";
 export const isValidPhone = (p: string) => /^[0-9]{10}$/.test(p);
 
-export const maskLicense = (n?: string | null) => (n ? "•••• " + n.slice(-4) : "—");

@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { ArrowRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { blacklistCheck } from "@/lib/service";
 import { CheckResults } from "@/components/check-results";
@@ -12,7 +12,7 @@ export default async function Check({ searchParams }: { searchParams: Promise<{ 
   return (
     <>
       <PageHeader title="Blacklist check">
-        Before adding a driver, check whether they are blacklisted. Search by exact Driver ID, name or license number. You see only the blacklist status and remark; other sites&apos; driver records stay private.
+        Check whether a driver is blacklisted. Search by exact Driver ID, name or license number. For the full list of drivers, use the Driver vault.
       </PageHeader>
       {err && <div className="msg err" role="alert">{err}</div>}
 
@@ -27,9 +27,6 @@ export default async function Check({ searchParams }: { searchParams: Promise<{ 
 
       <div className="max-w-3xl">
         <CheckResults q={q} rows={res.rows} error={res.error} />
-        {u.role === "SUPERVISOR" && q && res.rows.every((r) => r.status !== "BLACKLISTED") && !res.error && (
-          <p className="mt-8"><Link href="/drivers/new" className="btn">Continue to add a new driver <ArrowRight className="h-4 w-4" /></Link></p>
-        )}
       </div>
     </>
   );

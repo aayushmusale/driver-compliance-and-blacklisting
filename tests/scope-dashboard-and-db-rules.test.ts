@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
-import { form, importedDriver, inDays, prisma, world, type World } from "./helpers";
+import { addDriver, form, importedDriver, inDays, prisma, world, type World } from "./helpers";
 
 let w: World;
 beforeEach(async () => { w = await world(); });
@@ -14,8 +14,8 @@ describe("who sees what", () => {
   });
 
   it("driver lists are limited to the user's scope", async () => {
-    await svc.addDriver(w.supA, form());
-    await svc.addDriver(w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
+    await addDriver(w, w.supA, form());
+    await addDriver(w, w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
     const ids = async (u: any) => (await svc.driversInSites(await svc.scopeSiteIds(u))).map((d) => d.driver_code);
     expect((await ids(w.dgm)).sort()).toEqual(["BCP1-0001", "BCP1-0002"]);
     expect(await ids(w.sm1)).toEqual(["BCP1-0001"]);
@@ -23,17 +23,37 @@ describe("who sees what", () => {
     expect(await ids(w.supB)).toEqual([]);
   });
 
-  it("full license detail is visible only inside the user's scope", async () => {
-    const id = await svc.addDriver(w.supA, form());
-    const d = (await svc.getDriver(id))!;
-    expect(svc.inScope(w.supA, d) && svc.inScope(w.sm1, d) && svc.inScope(w.dgm, d)).toBe(true);
-    expect(svc.inScope(w.supB, d) || svc.inScope(w.sm2, d)).toBe(false);
-    expect(svc.driverRows(w.sm2, [d])[0].lic_no).toMatch(/^•••• 7439$/);
+  it("the driver vault is complete for everyone: every user sees every driver, with the full license number and who is blacklisted", async () => {
+    const a = await addDriver(w, w.supA, form());
+    await addDriver(w, w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
+    await svc.blacklist(w.dgm, a, "Unsafe driving");
+    for (const u of [w.supA, w.supB, w.supC, w.sm1, w.sm2, w.dgm, w.admin]) {
+      const rows = svc.driverRows(u, await svc.searchDrivers(""));
+      expect(rows.map((r) => r.code)).toEqual(["BCP1-0001", "BCP1-0002"]);
+      expect(rows.map((r) => r.blacklist)).toEqual(["Blacklisted", "Not blacklisted"]);
+      expect(rows.map((r) => r.lic_no)).toEqual(["MH1420090067439", "MH1420090067440"]); // never masked
+    }
+  });
+
+  it("a supervisor sees the other sites' drivers but gets links only to their own site's page", async () => {
+    await addDriver(w, w.supA, form());
+    await addDriver(w, w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
+    const rows = svc.driverRows(w.supA, await svc.searchDrivers(""));
+    expect(rows.find((r) => r.code === "BCP1-0001")!.site_link).toBe(true);
+    expect(rows.find((r) => r.code === "BCP1-0002")!.site_link).toBe(false);
+    expect(svc.driverRows(w.dgm, await svc.searchDrivers("")).every((r) => r.site_link)).toBe(true);
+  });
+
+  it("the dashboard of a supervisor is still limited to their own site", async () => {
+    await addDriver(w, w.supA, form());
+    await addDriver(w, w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
+    expect((await svc.overview(w.supA)).siteRows).toHaveLength(1);
+    expect((await svc.driversInSites(await svc.scopeSiteIds(w.supA))).map((d) => d.driver_code)).toEqual(["BCP1-0001"]);
   });
 
   it("audit trail: only the Admin; DGM, Senior Managers and supervisors are refused", async () => {
-    await svc.addDriver(w.supA, form());
-    await svc.addDriver(w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
+    await addDriver(w, w.supA, form());
+    await addDriver(w, w.supC, form({ code: "BCP1-0002", number: "MH1420090067440" }));
     expect((await svc.auditLog(w.admin)).length).toBeGreaterThan(3);
     for (const u of [w.dgm, w.sm1, w.supA]) await expect(svc.auditLog(u)).rejects.toThrow(/Admin only/i);
   });
@@ -54,7 +74,7 @@ describe("who sees what", () => {
 describe("license status is shown from the date, with an unverified marker", () => {
   it("an unverified license past its date is Expired + Unverified, and counted on the dashboard", async () => {
     const imp = await importedDriver(w.sites.sA.id, { expiry: inDays(-10) });
-    await svc.addDriver(w.supA, form({ expiry: inDays(20) }));
+    await addDriver(w, w.supA, form({ expiry: inDays(20) }));
     const row = svc.driverRows(w.dgm, [(await svc.getDriver(imp.id))!])[0];
     expect(row.license_status).toBe("Expired");
     expect(row.verification).toBe("Unverified");
@@ -65,7 +85,7 @@ describe("license status is shown from the date, with an unverified marker", () 
   });
 
   it("a blacklisted driver is counted against the site they were last at, and is not active", async () => {
-    const id = await svc.addDriver(w.supA, form());
+    const id = await addDriver(w, w.supA, form());
     await svc.blacklist(w.dgm, id, "Unsafe");
     const o = await svc.overview(w.dgm);
     const site = o.siteRows.find((s) => s.id === w.sites.sA.id)!;
@@ -100,7 +120,7 @@ describe("rules the database enforces by itself (even if the app were bypassed)"
 
 describe("site supervisor on the driver record", () => {
   it("is returned with the driver's active site, and is empty for an inactive driver", async () => {
-    const id = await svc.addDriver(w.supA, form());
+    const id = await addDriver(w, w.supA, form());
     expect((await svc.getDriver(id))!.site_supervisors).toBe("Supervisor A");
     await prisma.user.create({ data: { name: "Another Supervisor", role: "SUPERVISOR", siteId: w.sites.sA.id } });
     expect((await svc.getDriver(id))!.site_supervisors).toBe("Another Supervisor, Supervisor A");

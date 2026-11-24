@@ -31,7 +31,7 @@ function Cell({ col, row }: { col: Col; row: Row }) {
   const v = row[col.key];
   switch (col.kind) {
     case "driver": return <Link href={`/drivers/${row.id}`} className="font-semibold text-foreground no-underline hover:text-primary hover:underline">{v}</Link>;
-    case "site": return row.site_id ? <Link href={`/sites/${row.site_id}`} className="font-semibold text-foreground no-underline hover:text-primary hover:underline">{v}</Link> : <>{v}</>;
+    case "site": return row.site_id && row.site_link !== false ? <Link href={`/sites/${row.site_id}`} className="font-semibold text-foreground no-underline hover:text-primary hover:underline">{v}</Link> : <>{v}</>;
     case "license": return <LicenseBadge expiry={row.expiry_raw} verified={row.verified} />;
     case "blacklist": return <BlacklistBadge on={row.blacklisted_n} compact />;
     case "eligibility": return <EligibilityBadge blacklisted={row.blacklisted_n} />;

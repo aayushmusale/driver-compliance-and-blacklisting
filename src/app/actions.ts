@@ -35,12 +35,6 @@ async function run(back: string, fn: () => unknown | Promise<unknown>, okMsg?: s
 }
 
 
-export async function addDriverAction(f: FormData) {
-  const u = await requireUser();
-  const file = await fileOf(f);
-  await run("/drivers/new", () => svc.addDriver(u, { code: s(f, "code"), name: s(f, "name"), phone: s(f, "phone"), location: s(f, "location"),
-    number: s(f, "number"), expiry: s(f, "expiry"), confirm: f.get("confirm") === "on", file }), "Driver added to your site.", (id) => `/drivers/${id}`);
-}
 export async function editDriverAction(f: FormData) {
   const u = await requireUser(); const id = n(f, "id");
   await run(`/drivers/${id}`, () => svc.updateDriverDetails(u, id, { name: s(f, "name"), phone: s(f, "phone"), location: s(f, "location") }), "Driver details corrected.");

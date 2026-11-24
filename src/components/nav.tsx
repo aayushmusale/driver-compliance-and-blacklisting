@@ -14,7 +14,7 @@ export function Nav({ items, onNavigate }: { items: NavItem[]; onNavigate?: () =
     <nav className="flex flex-col gap-0.5" aria-label="Main">
       {items.map((i) => {
         const Icon = ICONS[i.icon];
-        const active = i.href === "/drivers" ? path.startsWith("/drivers") && path !== "/drivers/new" : path === i.href || path.startsWith(i.href + "/");
+        const active = i.href === "/drivers" ? path.startsWith("/drivers") : path === i.href || path.startsWith(i.href + "/");
         return (
           <Link key={i.href} href={i.href} onClick={onNavigate} aria-current={active ? "page" : undefined}
             className={cn("group flex items-center gap-3 rounded-lg px-3 py-2.5 text-[0.9rem] font-medium no-underline transition-colors hover:no-underline",

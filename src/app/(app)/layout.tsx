@@ -26,8 +26,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const where = u.site_name ?? u.cluster_name ?? "All sites";
   const items: NavItem[] = [
     { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
-    { href: "/drivers", label: u.role === "SUPERVISOR" ? "My site's drivers" : "Driver vault", icon: "drivers" },
-    ...(u.role === "SUPERVISOR" ? [{ href: "/check", label: "Blacklist check", icon: "check" } as NavItem, { href: "/drivers/new", label: "Add driver", icon: "add" } as NavItem] : []),
+    { href: "/drivers", label: "Driver vault", icon: "drivers" },
+    ...(u.role === "SUPERVISOR" ? [{ href: "/check", label: "Blacklist check", icon: "check" } as NavItem] : []),
     // DGM gets no concern notifications; the open-concern count on this item replaces them
     { href: "/concerns", label: "Concerns", icon: "concerns", badge: isTop(u) ? await openConcernCount(u) : 0 },
     { href: "/notifications", label: "Notifications", icon: "notifications", badge: unread },

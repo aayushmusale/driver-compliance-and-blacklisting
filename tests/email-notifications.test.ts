@@ -5,7 +5,7 @@ import * as svc from "@/lib/service";
 import { blacklistEmail } from "@/lib/emails";
 import { mailConfig } from "@/lib/mailer";
 import { emailOverview, enqueueEmails, flushOutbox, retryFailedEmails } from "@/lib/outbox";
-import { form, prisma, world, type World } from "./helpers";
+import { addDriver, form, prisma, world, type World } from "./helpers";
 
 let w: World;
 const SMTP_ENV = ["SMTP_HOST", "SMTP_PORT", "SMTP_SECURE", "SMTP_USER", "SMTP_PASS", "MAIL_FROM", "APP_URL"];
@@ -17,7 +17,7 @@ async function giveEmails() {
   const set = (id: number, email: string) => prisma.user.update({ where: { id }, data: { email } });
   await Promise.all([set(w.rows.dgm.id, "dgm@example.com"), set(w.rows.admin.id, "admin@example.com"), set(w.rows.sm1.id, "sm1@example.com"), set(w.rows.supA.id, "supa@example.com"), set(w.rows.supC.id, "supc@example.com")]);
 }
-const driver = async () => svc.addDriver(w.supA, form());
+const driver = async () => addDriver(w, w.supA, form());
 
 describe("queueing the blacklist emails", () => {
   it("queues one email for EVERY user who has an email: supervisors, Senior Managers, DGM and Admin", async () => {

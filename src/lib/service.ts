@@ -83,17 +83,6 @@ async function toCheckRow(u: User, d: DriverRow): Promise<CheckRow> {
   return { id: d.id, code: d.driver_code, name: d.name, status, remark: r?.remark, by: r?.by_name, at: r?.at?.toISOString() };
 }
 
-/** Live duplicate check while typing in the Add driver form. Exact match on Driver ID or License Number; same limited view as the blacklist check. */
-export async function identifierLookup(u: User, field: "code" | "license", value: string): Promise<CheckRow | null> {
-  const v = value.trim();
-  if (u.role !== "SUPERVISOR" || !v) return null;
-  const d = (await driverQuery(field === "code" ? Prisma.sql`WHERE lower(d.driver_code)=lower(${v}) LIMIT 1` : Prisma.sql`WHERE lower(l.number)=lower(${v}) LIMIT 1`))[0];
-  return d ? toCheckRow(u, d) : null;
-}
-
-/** A supervisor may open a driver's profile only if the driver belongs (or last belonged) to the supervisor's own site. */
-export const supervisorOwns = (u: User, d: DriverRow) => u.role !== "SUPERVISOR" || d.resp_site_id === u.site_id;
-
 // ---------- scope helpers ----------
 /** Sites a user may see in dashboards. DGM: all. Senior Manager: own cluster. Supervisor: own site. */
 export async function scopeSiteIds(u: User): Promise<number[]> {
@@ -102,7 +91,10 @@ export async function scopeSiteIds(u: User): Promise<number[]> {
   return sites.map((s) => s.id);
 }
 
-/** Can this user see the full detail (license number, documents) of the driver? */
+/**
+ * Can this user open the license DOCUMENT (the scan) of the driver? The rest of the driver vault is open to every user, but the
+ * scan of an identity document stays with the driver's own site, the responsible Senior Manager, the DGM and the Admin.
+ */
 export function inScope(u: User, d: DriverRow): boolean {
   if (isTop(u)) return true;
   if (u.role === "SENIOR_MANAGER") return d.resp_cluster_id === u.cluster_id;
@@ -119,9 +111,10 @@ export const canRelease = (u: User, d: DriverRow) => d.site_id != null && (u.rol
 // ---------- drivers ----------
 type UploadedFile = { name: string; buf: Buffer } | null | undefined;
 
-export async function addDriver(u: User, f: { code: string; name: string; phone: string; location: string; number: string; expiry: string; confirm: boolean; file?: UploadedFile }) {
-  if (u.role !== "SUPERVISOR") deny("Only site supervisors add drivers.");
-  if (!u.site_id) deny("Your account is not linked to a site.");
+/** New drivers are added by the Admin only (site supervisors no longer add drivers). The site is chosen explicitly. */
+export async function addDriver(u: User, f: { code: string; name: string; phone: string; location: string; number: string; expiry: string; confirm: boolean; file?: UploadedFile; siteId: number }) {
+  if (!isAdmin(u)) deny("Only the Admin can add drivers.");
+  const site = (await prisma.site.findUnique({ where: { id: f.siteId } })) ?? deny("Choose the site the driver works at.");
   // every field of the form is mandatory
   if (![f.code, f.name, f.phone, f.location, f.number, f.expiry].every((x) => x && x.trim())) deny("All fields are mandatory: Driver ID, name, contact number, location, license number and expiry date.");
   if (!f.file || !f.file.buf.length) deny("The license photo / scan / PDF is mandatory.");
@@ -134,9 +127,9 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
   if (Number.isNaN(Date.parse(f.expiry))) deny("Enter a valid license expiry date.");
   const code = f.code.trim();
   if (await prisma.driver.findFirst({ where: { driverCode: { equals: code, mode: "insensitive" } }, select: { id: true } }))
-    deny("A driver with this ID already exists in the company vault. Use the blacklist check above, and add the existing driver to your site instead.");
+    deny("A driver with this ID already exists in the company vault.");
   if (await prisma.license.findUnique({ where: { number }, select: { id: true } }))
-    deny("This license number is already registered to a driver in the company vault. Use the blacklist check above.");
+    deny("This license number is already registered to a driver in the company vault.");
 
   const key = await putFile(f.file!.name, f.file!.buf);
   try {
@@ -145,7 +138,7 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
       const d = await tx.driver.create({
         data: {
           driverCode: code, name: f.name.trim(), phone, location: f.location.trim(), createdBy: u.id, source: "MANUAL",
-          assignments: { create: { siteId: u.site_id!, active: true, fromDate: dateOnly(today()), addedBy: u.id } },
+          assignments: { create: { siteId: site.id, active: true, fromDate: dateOnly(today()), addedBy: u.id } },
           license: {
             create: {
               number, expiry: dateOnly(f.expiry), status: "VERIFIED", addedBy: u.id, verifiedBy: u.id, verifiedAt: now,
@@ -154,7 +147,7 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
           },
         },
       });
-      await audit(u.id, "DRIVER_ADDED", d.id, `Added ${f.name} (${code}) to ${u.site_name}`, tx);
+      await audit(u.id, "DRIVER_ADDED", d.id, `Added ${f.name} (${code}) to ${site.name}`, tx);
       await audit(u.id, "LICENSE_VERIFIED", d.id, `License —/— -> ${number}/${f.expiry} (verified)`, tx);
       return d.id;
     });
@@ -164,10 +157,10 @@ export async function addDriver(u: User, f: { code: string; name: string; phone:
   }
 }
 
-/** DGM and the supervisor who added the driver can correct everything; a supervisor can also fill in a MISSING contact number at their own site. */
+/** The Admin can correct everything; a supervisor can only fill in a MISSING contact number for a driver at their own site. */
 export const canEditDriver = (u: User, d: DriverRow) =>
-  isAdmin(u) || (u.role === "SUPERVISOR" && (d.created_by === u.id || (!d.phone && d.site_id === u.site_id)));
-export const canEditAllDetails = (u: User, d: DriverRow) => isAdmin(u) || (u.role === "SUPERVISOR" && d.created_by === u.id);
+  isAdmin(u) || (u.role === "SUPERVISOR" && !d.phone && d.site_id === u.site_id);
+export const canEditAllDetails = (u: User, _d: DriverRow) => isAdmin(u);
 
 export async function updateDriverDetails(u: User, id: number, f: { name: string; phone: string; location: string }) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
@@ -551,13 +544,14 @@ export function driverRows(u: User, ds: DriverRow[]) {
   return ds.map((d) => {
     const st = licenseStatus({ expiry: d.lic_expiry, verified: d.lic_verified });
     const days = daysLeft(d.lic_expiry);
-    const full = inScope(u, d);
     return {
       id: d.id, code: d.driver_code, name: d.name, phone: d.phone ?? "",
-      site: d.last_site_name ?? "—", site_id: d.resp_site_id, active: d.site_id ? "Active" : "Inactive", cluster: d.cluster_name ?? "—",
+      site: d.last_site_name ?? "—", site_id: d.resp_site_id,
+      // a supervisor sees every site's drivers but opens only their own site's page
+      site_link: d.resp_site_id != null && d.resp_cluster_id != null && canViewSite(u, { id: d.resp_site_id, cluster_id: d.resp_cluster_id }), active: d.site_id ? "Active" : "Inactive", cluster: d.cluster_name ?? "—",
       license_status: LICENSE_LABEL[st], expiry: d.lic_expiry ?? "—", expiry_raw: d.lic_expiry, verified: d.lic_verified ?? 0,
       days: days ?? 99999, expiry_window: bucket(days), verification: d.lic_verified ? "Verified" : "Unverified",
-      lic_no: full ? d.lic_number ?? "—" : d.lic_number ? "•••• " + d.lic_number.slice(-4) : "—",
+      lic_no: d.lic_number ?? "—",
       blacklist: d.blacklisted ? "Blacklisted" : "Not blacklisted", blacklisted_n: d.blacklisted,
       eligibility: d.blacklisted ? "Not eligible" : "Eligible",
     };

@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
-import { form, prisma, world, type World } from "./helpers";
+import { addDriver, form, prisma, world, type World } from "./helpers";
 
 let w: World, id: number;
 beforeEach(async () => {
   w = await world();
-  id = await svc.addDriver(w.supA, form());
+  id = await addDriver(w, w.supA, form());
 });
 
 describe("concerns", () => {

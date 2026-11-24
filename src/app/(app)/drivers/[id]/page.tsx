@@ -4,7 +4,7 @@ import { isAdmin, isTop } from "@/lib/roles";
 import { notFound } from "next/navigation";
 import { requireUser } from "@/lib/auth";
 import * as svc from "@/lib/service";
-import { maskLicense, WARNING_DAYS, LICENSE_NO_HTML_PATTERN, LICENSE_NO_TITLE } from "@/lib/status";
+import { WARNING_DAYS, LICENSE_NO_HTML_PATTERN, LICENSE_NO_TITLE } from "@/lib/status";
 import { LicenseBadge, BlacklistBadge, EligibilityBadge, Flash, BackLink, PageHeader, Section } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
 import { blacklistAction, concernAction, editDriverAction, joinAction, licenseAction, releaseAction } from "@/app/actions";
@@ -28,9 +28,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
   const { id } = await params; const { ok, err } = await searchParams;
   const d = await svc.getDriver(Number(id));
   if (!d) notFound();
-  if (!svc.supervisorOwns(u, d))
-    return <PageHeader title="No access">This driver is not part of your site. To check whether someone is blacklisted, use <Link href="/check">Blacklist check</Link>.</PageHeader>;
-  const full = svc.inScope(u, d);
+  const mayOpenDocument = svc.inScope(u, d); // the scan stays with the driver's site, Senior Manager, DGM and Admin
   const own = svc.isOwnSiteDriver(u, d);
   const [remark, bl, sites, lic] = await Promise.all([
     d.blacklisted ? svc.latestRemark(d.id) : null,
@@ -38,13 +36,13 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
     svc.siteHistory(d.id),
     svc.licenseDetail(d.id),
   ]);
-  const canViewDoc = full && lic?.has_file;
+  const canViewDoc = mayOpenDocument && lic?.has_file;
   const canUpdateLicense = own || isAdmin(u);
   const canActOnBlacklist = svc.canBlacklist(u, d);
 
   return (
     <>
-      <BackLink href="/drivers">{u.role === "SUPERVISOR" ? "My site's drivers" : "Driver vault"}</BackLink>
+      <BackLink href="/drivers">Driver vault</BackLink>
       <Flash ok={ok} err={err} />
 
       {d.blacklisted ? (
@@ -80,13 +78,13 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
         <div className="space-y-12">
           <Section title="License" className="mt-0">
             <dl className="facts">
-              <Fact label="Number"><span className="font-mono">{full ? d.lic_number ?? "—" : maskLicense(d.lic_number)}</span></Fact>
+              <Fact label="Number"><span className="font-mono">{d.lic_number ?? "—"}</span></Fact>
               <Fact label="Expires">{d.lic_expiry ?? "—"}{d.lic_expiry && <span className="block text-xs font-normal text-muted-foreground">Alerts start {WARNING_DAYS} days before</span>}</Fact>
               <Fact label="Added by">{lic?.added_name ?? "—"}</Fact>
               <Fact label="Verified by">{lic?.verified_name ?? "—"}{lic?.verified_at && <span className="block text-xs font-normal text-muted-foreground">{new Date(lic.verified_at).toLocaleDateString()}</span>}</Fact>
             </dl>
             {canViewDoc && <p className="mt-5"><a href={`/api/files/${d.id}`} target="_blank" className="inline-flex items-center gap-2 font-medium"><FileText className="h-4 w-4" />View license document <span className="font-normal text-muted-foreground">{lic?.file_name}</span></a></p>}
-            {!full && <p className="mut mt-4">Full license details and documents are visible to the driver&apos;s site and its Senior Manager.</p>}
+            {!mayOpenDocument && lic?.has_file && <p className="mut mt-4">The license document is visible to the driver&apos;s site and its Senior Manager.</p>}
             {canUpdateLicense && (
               <Disclosure title="Renew, update or verify the license" defaultOpen={!d.lic_number}>
                 <form className="f max-w-lg" action={licenseAction}>
@@ -148,7 +146,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
             </section>
           )}
 
-          {u.role === "SUPERVISOR" && !own && <p className="mut">You can check this driver, but only the driver&apos;s own site supervisor can verify, update or raise concerns. Blacklisting is done by Senior Managers and the DGM.</p>}
+          {u.role === "SUPERVISOR" && !own && <p className="mut">You can view this driver, but only the driver&apos;s own site supervisor can update the license or raise concerns. Blacklisting is done by Senior Managers and the DGM.</p>}
 
           {svc.canEditDriver(u, d) && (
             <section>

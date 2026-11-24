@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
-import { form, prisma, world, type World } from "./helpers";
+import { addDriver, form, prisma, world, type World } from "./helpers";
 
 let w: World, id: number;
 beforeEach(async () => {
   w = await world();
-  id = await svc.addDriver(w.supA, form());
+  id = await addDriver(w, w.supA, form());
 });
 
 describe("blacklist check (the only cross-site lookup a supervisor has)", () => {
@@ -33,18 +33,13 @@ describe("blacklist check (the only cross-site lookup a supervisor has)", () => 
     expect(await prisma.audit.count({ where: { action: "BLACKLIST_CHECK" } })).toBe(1);
   });
 
-  it("live lookup finds duplicates by Driver ID and license, for supervisors only", async () => {
-    expect((await svc.identifierLookup(w.supB, "code", "bcp1-0001"))?.name).toBe("RAVI KUMAR");
-    expect((await svc.identifierLookup(w.supB, "license", "MH1420090067439"))?.code).toBe("BCP1-0001");
-    expect(await svc.identifierLookup(w.supB, "code", "NOPE-1")).toBeNull();
-    expect(await svc.identifierLookup(w.dgm, "code", "BCP1-0001")).toBeNull();
-  });
-
-  it("a supervisor can open only drivers of their own site", async () => {
+  it("every user can open any driver in the vault, but acts only inside their own site or cluster", async () => {
     const d = (await svc.getDriver(id))!;
-    expect(svc.supervisorOwns(w.supA, d)).toBe(true);
-    expect(svc.supervisorOwns(w.supB, d)).toBe(false);
-    expect(svc.supervisorOwns(w.sm1, d)).toBe(true);
+    expect(svc.isOwnSiteDriver(w.supA, d)).toBe(true);
+    expect(svc.isOwnSiteDriver(w.supB, d)).toBe(false);       // another site's supervisor: view only
+    expect(svc.canBlacklist(w.sm1, d)).toBe(true);
+    expect(svc.canBlacklist(w.sm2, d)).toBe(false);
+    expect(svc.inScope(w.supB, d)).toBe(false);                // the license DOCUMENT stays with the driver's own site
   });
 });
 

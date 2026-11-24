@@ -1,16 +1,16 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
 import { licenseStatus } from "@/lib/status";
-import { form, importedDriver, inDays, prisma, world, type World } from "./helpers";
+import { addDriver, form, importedDriver, inDays, prisma, world, type World } from "./helpers";
 
 let w: World;
 beforeEach(async () => { w = await world(); });
 
 describe("daily expiry check", () => {
   it("alerts the site supervisor for expired and expiring (within 60 days) licenses, once", async () => {
-    await svc.addDriver(w.supA, form({ code: "D1", number: "MH1420090000001", expiry: inDays(20) }));
-    await svc.addDriver(w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-5) }));
-    await svc.addDriver(w.supA, form({ code: "D3", number: "MH1420090000003", expiry: inDays(200) }));
+    await addDriver(w, w.supA, form({ code: "D1", number: "MH1420090000001", expiry: inDays(20) }));
+    await addDriver(w, w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-5) }));
+    await addDriver(w, w.supA, form({ code: "D3", number: "MH1420090000003", expiry: inDays(200) }));
     expect(await svc.runExpiryCheck()).toBe(2);
     expect(await svc.runExpiryCheck()).toBe(0); // idempotent
     const kinds = (await prisma.notification.findMany({ where: { userId: w.rows.supA.id } })).map((n) => n.kind).sort();
@@ -25,7 +25,7 @@ describe("daily expiry check", () => {
 
   it("alerts for an unverified (imported, no scan) license, tagged UNVERIFIED; a driver with a scan is not tagged", async () => {
     const imp = await importedDriver(w.sites.sA.id, { expiry: inDays(-30) });
-    await svc.addDriver(w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-5) }));
+    await addDriver(w, w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-5) }));
     expect(await svc.runExpiryCheck()).toBe(2);
     const impAlert = await prisma.notification.findFirstOrThrow({ where: { driverId: imp.id } });
     expect(impAlert.message).toContain("UNVERIFIED");
@@ -42,13 +42,13 @@ describe("daily expiry check", () => {
   });
 
   it("only alerts for ACTIVE drivers", async () => {
-    const id = await svc.addDriver(w.supA, form({ expiry: inDays(-5) }));
+    const id = await addDriver(w, w.supA, form({ expiry: inDays(-5) }));
     await svc.releaseDriver(w.supA, id);
     expect(await svc.runExpiryCheck()).toBe(0);
   });
 
   it("renewing and verifying the license marks its expiry alerts as read", async () => {
-    const id = await svc.addDriver(w.supA, form({ expiry: inDays(-5) }));
+    const id = await addDriver(w, w.supA, form({ expiry: inDays(-5) }));
     await svc.runExpiryCheck();
     await svc.saveLicense(w.supA, id, "", inDays(700), true);
     expect(await prisma.notification.count({ where: { driverId: id, read: false } })).toBe(0);
@@ -130,10 +130,10 @@ describe("incomplete profile (driver without a contact number)", () => {
 
 describe("scheduled checks are throttled so page navigation stays fast", () => {
   it("runs once, then skips until the interval has passed", async () => {
-    await svc.addDriver(w.supA, form({ code: "D1", number: "MH1420090000001", expiry: inDays(-5) }));
+    await addDriver(w, w.supA, form({ code: "D1", number: "MH1420090000001", expiry: inDays(-5) }));
     (globalThis as any).__lastChecks = 0;
     expect(await svc.runScheduledChecks(60_000)).toBe(1);
-    await svc.addDriver(w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-6) }));
+    await addDriver(w, w.supA, form({ code: "D2", number: "MH1420090000002", expiry: inDays(-6) }));
     expect(await svc.runScheduledChecks(60_000)).toBe(0); // skipped: too soon
     expect(await svc.runScheduledChecks(0)).toBe(1); // interval over: picks up the new one
   });
