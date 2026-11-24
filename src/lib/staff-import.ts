@@ -44,11 +44,13 @@ export async function buildStaffTemplate(sites: string[], clusters: string[]): P
   for (let i = 0; i < n; i++) lists.addRow([STAFF_ROLES[i] ?? null, sites[i] ?? null, clusters[i] ?? null]);
   lists.columns = [{ width: 18 }, { width: 56 }, { width: 24 }];
   const last = (len: number) => Math.max(2, len + 1);
-  for (let r = 2; r <= 301; r++) {
-    ws.getCell(`B${r}`).dataValidation = { type: "list", allowBlank: true, formulae: [`Lists!$A$2:$A$${last(STAFF_ROLES.length)}`], showErrorMessage: true, errorTitle: "Role", error: "Choose SUPERVISOR, SENIOR_MANAGER or DGM." };
-    ws.getCell(`E${r}`).dataValidation = { type: "list", allowBlank: true, formulae: [`Lists!$B$2:$B$${last(sites.length)}`], showErrorMessage: true, errorTitle: "Site", error: "Choose a site from the list." };
-    ws.getCell(`F${r}`).dataValidation = { type: "list", allowBlank: true, formulae: [`Lists!$C$2:$C$${last(clusters.length)}`], showErrorMessage: true, errorTitle: "Cluster", error: "Choose a cluster from the list." };
-  }
+  // ONE rule per column over the whole range. Setting it cell by cell wrote overlapping rules, which Excel reports as a
+  // damaged file and answers by silently dropping the dropdowns.
+  const dropdown = (range: string, list: string, title: string, error: string) =>
+    (ws as any).dataValidations.add(range, /* exceljs: range-level API, missing from its typings */  { type: "list", allowBlank: true, formulae: [list], showErrorMessage: true, errorTitle: title, error });
+  dropdown("B2:B301", `Lists!$A$2:$A$${last(STAFF_ROLES.length)}`, "Role", "Choose SUPERVISOR, SENIOR_MANAGER or DGM.");
+  dropdown("E2:E301", `Lists!$B$2:$B$${last(sites.length)}`, "Site", "Choose a site from the list.");
+  dropdown("F2:F301", `Lists!$C$2:$C$${last(clusters.length)}`, "Cluster", "Choose a cluster from the list.");
 
   const help = wb.addWorksheet("Instructions");
   help.columns = [{ width: 24 }, { width: 100 }];

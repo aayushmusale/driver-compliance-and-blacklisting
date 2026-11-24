@@ -1,4 +1,5 @@
 import ExcelJS from "exceljs";
+import JSZip from "jszip";
 import { beforeEach, describe, expect, it } from "vitest";
 import * as svc from "@/lib/service";
 import { resolveClerkUser } from "@/lib/identity";
@@ -31,6 +32,13 @@ describe("the template", () => {
     expect(lists.getCell("B2").value).toBe("Site A");
     expect(lists.getCell("C2").value).toBe("Cluster 1");
     expect(lists.getCell("A4").value).toBe("DGM");
+  });
+
+  it("has exactly one dropdown rule each for Role, Site and Cluster, with no overlapping ranges (Excel drops dropdowns from overlapping rules)", async () => {
+    const zip = await JSZip.loadAsync(await buildStaffTemplate(["Site A", "Site B"], ["Cluster 1"]));
+    const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
+    const rules = [...xml.matchAll(/<dataValidation [^>]*sqref="([^"]+)"[^>]*><formula1>([^<]+)<\/formula1>/g)].map((m) => [m[1], m[2]]);
+    expect(rules).toEqual([["B2:B301", "Lists!$A$2:$A$4"], ["E2:E301", "Lists!$B$2:$B$3"], ["F2:F301", "Lists!$C$2:$C$2"]]);
   });
 
   it("is accepted by the reader as an empty sheet, with a clear message", async () => {
