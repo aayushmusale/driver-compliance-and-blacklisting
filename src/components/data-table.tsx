@@ -42,10 +42,10 @@ function Cell({ col, row }: { col: Col; row: Row }) {
   }
 }
 
-export function DataTable({ columns, rows, presets = [], pageSize = 12, searchPlaceholder = "Search this table…", empty = "No rows match the filters.", initialPreset }:
-  { columns: Col[]; rows: Row[]; presets?: Preset[]; pageSize?: number; searchPlaceholder?: string; empty?: string; initialPreset?: string }) {
+export function DataTable({ columns, rows, presets = [], pageSize = 12, searchPlaceholder = "Search this table…", empty = "No rows match the filters.", initialPreset, initialQuery = "", large = false, noun = "rows" }:
+  { columns: Col[]; rows: Row[]; presets?: Preset[]; pageSize?: number; searchPlaceholder?: string; empty?: string; initialPreset?: string; initialQuery?: string; large?: boolean; noun?: string }) {
   const [f, setF] = useState<Record<string, string>>(() => presets.find((p) => p.label === initialPreset)?.filters ?? {});
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [sort, setSort] = useState<{ key: string; dir: 1 | -1 } | null>(null);
   const [page, setPage] = useState(0);
   const [off, setOff] = useState<Set<string>>(() => new Set(columns.filter((c) => c.hidden).map((c) => c.key)));
@@ -94,30 +94,37 @@ export function DataTable({ columns, rows, presets = [], pageSize = 12, searchPl
 
   return (
     <div>
-      <div className="mb-4 flex flex-wrap items-center gap-2">
-        <div className="relative">
-          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
-          <input value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className="!w-72 !pl-9" />
+      {/* Finding (search, count, columns) is one row; narrowing by status (quick filters) is a second row directly under it. */}
+      <div className={cn("flex flex-wrap items-center gap-x-4 gap-y-3", presets.length ? "mb-3" : "mb-5")}>
+        <div className={cn("relative min-w-0 flex-1", large ? "basis-full sm:basis-[22rem] sm:max-w-xl" : "basis-64 sm:max-w-xs")}>
+          <Search className={cn("pointer-events-none absolute top-1/2 -translate-y-1/2 text-muted-foreground", large ? "left-3.5 h-4 w-4" : "left-3 h-4 w-4")} />
+          <input value={q} onChange={(e) => { setQ(e.target.value); setPage(0); }} placeholder={searchPlaceholder} aria-label={searchPlaceholder} className={large ? "!min-h-12 !pl-10 !text-base" : "!pl-9"} />
         </div>
-        {presets.map((p) => (
-          <button key={p.label} type="button" aria-pressed={presetOn(p)} onClick={() => { setF(presetOn(p) ? {} : p.filters); setPage(0); }}
-            className={cn("btn-sm", presetOn(p) ? "navy" : "ghost")}>{p.label}</button>
-        ))}
         {active && <button type="button" onClick={clear} className="plain btn-sm !text-muted-foreground"><FilterX className="h-3.5 w-3.5" />Clear</button>}
-        {columns.some((c) => c.hidden) && (
-          <details className="relative ml-auto">
-            <summary className="btn ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden"><SlidersHorizontal className="h-3.5 w-3.5" />Columns</summary>
-            <div className="absolute right-0 z-20 mt-2 max-h-80 w-56 overflow-y-auto rounded-xl border bg-card p-2 shadow-lg">
-              {togglable.map((c) => (
-                <label key={c.key} className="row !flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm font-normal hover:bg-muted">
-                  <input type="checkbox" checked={!off.has(c.key)} onChange={() => setOff((p) => { const n = new Set(p); n.has(c.key) ? n.delete(c.key) : n.add(c.key); return n; })} />{c.label}
-                </label>
-              ))}
-            </div>
-          </details>
-        )}
-        <span className={cn("text-sm text-muted-foreground tabular-nums", !columns.some((c) => c.hidden) && "ml-auto")}>{filtered.length === rows.length ? `${rows.length} rows` : `${filtered.length} of ${rows.length}`}</span>
+        <div className="ml-auto flex items-center gap-4">
+          <span className="text-sm text-muted-foreground tabular-nums">{filtered.length === rows.length ? `${rows.length} ${noun}` : `${filtered.length} of ${rows.length} ${noun}`}</span>
+          {columns.some((c) => c.hidden) && (
+            <details className="relative">
+              <summary className="btn ghost btn-sm cursor-pointer list-none [&::-webkit-details-marker]:hidden"><SlidersHorizontal className="h-3.5 w-3.5" />Columns</summary>
+              <div className="absolute right-0 z-20 mt-2 max-h-80 w-56 overflow-y-auto rounded-xl border bg-card p-2 shadow-lg">
+                {togglable.map((c) => (
+                  <label key={c.key} className="row !flex cursor-pointer items-center gap-2.5 rounded-md px-2 py-1.5 text-sm font-normal hover:bg-muted">
+                    <input type="checkbox" checked={!off.has(c.key)} onChange={() => setOff((p) => { const n = new Set(p); n.has(c.key) ? n.delete(c.key) : n.add(c.key); return n; })} />{c.label}
+                  </label>
+                ))}
+              </div>
+            </details>
+          )}
+        </div>
       </div>
+      {presets.length > 0 && (
+        <div className="mb-6 flex flex-wrap items-center gap-2" role="group" aria-label="Quick filters">
+          {presets.map((p) => (
+            <button key={p.label} type="button" aria-pressed={presetOn(p)} onClick={() => { setF(presetOn(p) ? {} : p.filters); setPage(0); }}
+              className={cn("btn-sm", presetOn(p) ? "navy" : "ghost")}>{p.label}</button>
+          ))}
+        </div>
+      )}
 
       <div className="overflow-x-auto">
         <table>

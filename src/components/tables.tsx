@@ -7,7 +7,7 @@ const LICENSE = ["Valid", "Expiring soon", "Expired", "No expiry date"];
 const WINDOW = ["Already expired", "Within 30 days", "31-60 days", "61-180 days", "Over 180 days", "No expiry date"];
 
 
-export function DriversTable({ rows, showSite = true, showCluster = false, pageSize = 12, initialPreset }: { rows: any[]; showSite?: boolean; showCluster?: boolean; pageSize?: number; initialPreset?: string }) {
+export function DriversTable({ rows, showSite = true, showCluster = false, pageSize = 12, initialPreset, initialQuery, large = false }: { rows: any[]; showSite?: boolean; showCluster?: boolean; pageSize?: number; initialPreset?: string; initialQuery?: string; large?: boolean }) {
   const cols: Col[] = [
     { key: "code", label: "Driver ID", filter: "text", className: "whitespace-nowrap" },
     { key: "name", label: "Name", kind: "driver", filter: "text", className: "min-w-[11rem]" },
@@ -23,7 +23,7 @@ export function DriversTable({ rows, showSite = true, showCluster = false, pageS
     { key: "blacklist", label: "Blacklist", kind: "blacklist", filter: "select", options: ["Not blacklisted", "Blacklisted"] },
     { key: "eligibility", label: "Eligibility", kind: "eligibility", filter: "select", options: ["Eligible", "Not eligible"] },
   ];
-  return <DataTable columns={cols} rows={rows} presets={DRIVER_PRESETS} pageSize={pageSize} initialPreset={initialPreset} searchPlaceholder="Search any driver detail…" empty="No drivers match the filters." />;
+  return <DataTable columns={cols} rows={rows} presets={DRIVER_PRESETS} pageSize={pageSize} initialPreset={initialPreset} initialQuery={initialQuery} large={large} noun="drivers" searchPlaceholder={large ? "Search name, driver ID, phone, license number or site" : "Search any driver detail…"} empty="No drivers match the filters." />;
 }
 
 export function SitesTable({ rows, showCluster = true }: { rows: any[]; showCluster?: boolean }) {
