@@ -4,6 +4,7 @@ import { adminData, listAccessRequests, unlinkedUsers } from "@/lib/service";
 import { accessAction, approveAccessAction, moveSiteAction, rejectAccessAction, runCheckAction } from "@/app/actions";
 import { Flash, PageHeader, Section } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
+import { StaffUpload } from "@/components/staff-upload";
 
 export default async function Admin({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const u = await requireUser();
@@ -80,6 +81,11 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
             </table>
           </div>
         )}
+      </Section>
+
+      <Section title="Add staff from a sheet" meta="Supervisors, Senior Managers and DGMs">
+        <p className="mut mb-5 max-w-[68ch]">Upload an Excel sheet in the template format to add people, or to add the email and number of people who are already in the system. You see a preview first; nothing is saved until you import.</p>
+        <StaffUpload />
       </Section>
 
       <Section title="Expiry check">

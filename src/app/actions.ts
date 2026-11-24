@@ -3,6 +3,8 @@ import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
 import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import { requireUser } from "@/lib/auth";
+import { isAdmin } from "@/lib/roles";
+import { importStaffSheet, planStaffSheet, type PlanItem } from "@/lib/staff-import";
 import * as svc from "@/lib/service";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -109,4 +111,44 @@ export async function approveAccessAction(f: FormData) {
 export async function rejectAccessAction(f: FormData) {
   const u = await requireUser();
   await run("/admin", () => svc.rejectAccessRequest(u, n(f, "rid"), s(f, "note")), "Request rejected.");
+}
+
+/** What the staff-sheet screen shows after "Check file" or "Import". Plain data only. */
+export type StaffUploadView = {
+  fileError?: string; errors: { row: number; message: string }[]; items: PlanItem[];
+  imported?: { created: number; updated: number; granted: number };
+};
+const staffFail = (fileError: string): StaffUploadView => ({ fileError, errors: [], items: [] });
+
+async function staffFile(f: FormData) {
+  const x = f.get("file");
+  if (!(x instanceof File) || x.size === 0) return null;
+  if (!x.name.toLowerCase().endsWith(".xlsx")) return { name: x.name, buf: null as Buffer | null };
+  return { name: x.name, buf: Buffer.from(await x.arrayBuffer()) };
+}
+
+export async function previewStaffAction(f: FormData): Promise<StaffUploadView> {
+  const u = await requireUser();
+  if (!isAdmin(u)) return staffFail("Only the Admin can upload staff sheets.");
+  const file = await staffFile(f);
+  if (!file) return staffFail("Choose an Excel (.xlsx) file first.");
+  if (!file.buf) return staffFail("Only .xlsx files are accepted. Download the template and use that.");
+  const plan = await planStaffSheet(file.buf);
+  return { fileError: plan.fileError, errors: plan.errors, items: plan.items };
+}
+
+export async function importStaffAction(f: FormData): Promise<StaffUploadView> {
+  const u = await requireUser();
+  const file = await staffFile(f);
+  if (!file) return staffFail("Choose an Excel (.xlsx) file first.");
+  if (!file.buf) return staffFail("Only .xlsx files are accepted. Download the template and use that.");
+  try {
+    const r = await importStaffSheet(u, file.buf, file.name);
+    revalidatePath("/", "layout");
+    const ok = !r.plan.fileError && r.plan.errors.length === 0;
+    return { fileError: r.plan.fileError, errors: r.plan.errors, items: r.plan.items, imported: ok ? { created: r.created, updated: r.updated, granted: r.granted } : undefined };
+  } catch (e: any) {
+    if (e instanceof svc.Denied) return staffFail(e.message);
+    throw e;
+  }
 }
