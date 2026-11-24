@@ -18,6 +18,12 @@ enum Role {
   ADMIN
 }
 
+enum AccessStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
 enum Source {
   IMPORT // loaded from the existing driver sheet
   MANUAL // added through the app
@@ -91,6 +97,8 @@ model User {
   concernsRouted   Concern[]         @relation("ConcernRoutedTo")
   notifications    Notification[]
   audits           Audit[]
+  accessDecided    AccessRequest[]   @relation("AccessDecidedBy")
+  accessResult     AccessRequest[]   @relation("AccessResultUser")
 
   @@map("users")
 }
@@ -233,4 +241,25 @@ model Audit {
   @@index([driverId])
   @@index([at])
   @@map("audit")
+}
+
+// A signed-in person (verified email) who is not yet a user asks the Admin for access.
+model AccessRequest {
+  id            Int          @id @default(autoincrement())
+  clerkId       String       @map("clerk_id")
+  email         String                                  // verified by Clerk, lower case
+  fullName      String       @map("full_name")
+  phone         String                                  // 10 digits, as typed (not verified: no SMS)
+  requestedRole Role         @map("requested_role")     // never ADMIN (CHECK in migration)
+  status        AccessStatus @default(PENDING)
+  note          String?                                 // Admin's note, e.g. why it was rejected
+  createdAt     DateTime     @default(now()) @map("created_at")
+  decidedAt     DateTime?    @map("decided_at")
+  decidedBy     Int?         @map("decided_by")
+  resultUserId  Int?         @map("result_user_id")
+  decider       User?        @relation("AccessDecidedBy", fields: [decidedBy], references: [id], onDelete: SetNull)
+  resultUser    User?        @relation("AccessResultUser", fields: [resultUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("access_requests")
 }

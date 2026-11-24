@@ -2,7 +2,7 @@ import { LogOut, ShieldCheck } from "lucide-react";
 import { SignOutButton, UserButton } from "@clerk/nextjs";
 import { requireUser, roleLabel } from "@/lib/auth";
 import { isAdmin, isTop } from "@/lib/roles";
-import { openConcernCount, runScheduledChecks, unreadCount } from "@/lib/service";
+import { openConcernCount, pendingAccessCount, runScheduledChecks, unreadCount } from "@/lib/service";
 import { MobileMenu, Nav, type NavItem } from "@/components/nav";
 
 export const dynamic = "force-dynamic";
@@ -32,7 +32,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/concerns", label: "Concerns", icon: "concerns", badge: isTop(u) ? await openConcernCount(u) : 0 },
     { href: "/notifications", label: "Notifications", icon: "notifications", badge: unread },
     ...(isAdmin(u) ? [{ href: "/audit", label: "Audit trail", icon: "audit" } as NavItem] : []),
-    ...(isAdmin(u) ? [{ href: "/admin", label: "Admin", icon: "admin" } as NavItem] : []),
+    ...(isAdmin(u) ? [{ href: "/admin", label: "Admin", icon: "admin", badge: await pendingAccessCount(u) } as NavItem] : []),
   ];
   const who = (
     <div className="border-t border-white/10 pt-4">

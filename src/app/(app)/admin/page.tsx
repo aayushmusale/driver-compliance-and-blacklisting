@@ -1,7 +1,7 @@
 import { requireUser, roleLabel } from "@/lib/auth";
 import { isAdmin, isTop } from "@/lib/roles";
-import { adminData } from "@/lib/service";
-import { accessAction, moveSiteAction, runCheckAction } from "@/app/actions";
+import { adminData, listAccessRequests, unlinkedUsers } from "@/lib/service";
+import { accessAction, approveAccessAction, moveSiteAction, rejectAccessAction, runCheckAction } from "@/app/actions";
 import { Flash, PageHeader, Section } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
 
@@ -10,12 +10,79 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const { ok, err } = await searchParams;
   if (!isAdmin(u)) return <PageHeader title="Admin">Admin is available to the Admin only.</PageHeader>;
   const a = await adminData();
+  const requests = await listAccessRequests(u);
+  const pending = requests.filter((r) => r.status === "PENDING");
+  const decided = requests.filter((r) => r.status !== "PENDING").slice(0, 10);
+  const people = pending.length ? await unlinkedUsers(u) : [];
   return (
     <>
       <PageHeader title="Admin">Site and cluster mapping, who can open the dashboard, and the license expiry check.</PageHeader>
       <Flash ok={ok} err={err} />
 
-      <Section title="Expiry check" className="mt-0">
+      <Section title="Access requests" meta={pending.length ? `${pending.length} waiting` : "Nobody is waiting"} className="mt-0">
+        {pending.length === 0 ? (
+          <p className="mut">People who sign in with an email we do not know can ask for access. Their requests appear here.</p>
+        ) : (
+          <ul className="list">
+            {pending.map((r) => {
+              const match = people.find((p) => p.phone === r.phone);
+              return (
+                <li key={r.id} className="!py-6">
+                  <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
+                    <span className="font-display text-lg font-semibold">{r.full_name}</span>
+                    <span className="text-sm text-muted-foreground">{r.email} · {r.phone} · asks for {r.requested_role.replace("_", " ").toLowerCase()} · {new Date(r.created_at).toLocaleString()}</span>
+                  </div>
+                  <p className="mut mt-1">Email is verified by sign-in. The phone number is as typed and not verified.</p>
+                  <form className="f mt-5 max-w-3xl" action={approveAccessAction}>
+                    <input type="hidden" name="rid" value={r.id} />
+                    <label>Is this a person already in the system?
+                      <select name="link" defaultValue={match?.id ?? ""}>
+                        <option value="">No: create a new user</option>
+                        {people.map((p) => <option key={p.id} value={p.id}>{p.name} · {p.role.replace("_", " ").toLowerCase()} · {p.site_name ?? p.cluster_name ?? "no site"}{p.phone === r.phone ? " · same phone number" : ""}</option>)}
+                      </select>
+                      <span className="text-xs font-normal text-muted-foreground">{match ? `Matched by phone number: ${match.name}. Choose "No" if this is a different person.` : "Choosing an existing person keeps their site, role and history, and attaches this login to them."}</span>
+                    </label>
+                    <div className="grid gap-4 sm:grid-cols-3">
+                      <label>Role, if creating a new user
+                        <select name="role" defaultValue={r.requested_role}>
+                          <option value="SUPERVISOR">Supervisor</option><option value="SENIOR_MANAGER">Senior Manager</option><option value="DGM">DGM</option>
+                        </select>
+                      </label>
+                      <label>Site, for a supervisor
+                        <select name="site" defaultValue=""><option value="">Choose a site</option>{a.sites.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+                      </label>
+                      <label>Cluster, for a Senior Manager
+                        <select name="cluster" defaultValue=""><option value="">Choose a cluster</option>{a.clusters.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+                      </label>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-3"><button>Approve access</button></div>
+                  </form>
+                  <form className="mt-3 flex max-w-3xl flex-wrap items-center gap-2" action={rejectAccessAction}>
+                    <input type="hidden" name="rid" value={r.id} />
+                    <input name="note" placeholder="Reason, shown to the person (optional)" aria-label="Reason for rejecting" className="!w-72" />
+                    <button className="ghost">Reject</button>
+                  </form>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        {decided.length > 0 && (
+          <div className="mt-8 overflow-x-auto">
+            <h3>Recent decisions</h3>
+            <table>
+              <thead><tr><th>Person</th><th>Email</th><th>Asked for</th><th>Decision</th><th>By</th><th>When</th></tr></thead>
+              <tbody>{decided.map((r) => (
+                <tr key={r.id}><td className="font-medium">{r.full_name}</td><td>{r.email}</td><td>{r.requested_role.replace("_", " ").toLowerCase()}</td>
+                  <td>{r.status === "APPROVED" ? <Badge variant="success">Approved</Badge> : <Badge variant="danger">Rejected</Badge>}{r.note && <span className="ml-2 text-xs text-muted-foreground">{r.note}</span>}</td>
+                  <td>{r.decided_by_name ?? "—"}</td><td className="whitespace-nowrap">{r.decided_at ? new Date(r.decided_at).toLocaleString() : "—"}</td></tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section title="Expiry check">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <p className="mut max-w-[62ch]">Runs automatically and creates in-app alerts for each site supervisor when a license is expired or within 60 days of expiry. Safe to run again: it never creates duplicates.</p>
           <form action={runCheckAction}><button className="ghost">Run the check now</button></form>

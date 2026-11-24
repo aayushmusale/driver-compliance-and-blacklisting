@@ -3,6 +3,7 @@ import { isAdmin, isTop } from "./roles";
 import { putFile, deleteFile } from "./storage";
 import { licenseStatus, daysLeft, LICENSE_LABEL, WARNING_DAYS, licenseNoError, normalizePhone, isValidPhone, PHONE_MSG } from "./status";
 import type { User } from "./auth";
+import { normalizeEmail } from "./identity";
 
 // All business rules live here (server-side). Same rules as the SQLite prototype, now on PostgreSQL via Prisma:
 // writes use the typed Prisma client (multi-step writes run in one transaction); the read models that the pages
@@ -576,3 +577,113 @@ export const siteMovements = (siteId: number) =>
     FROM assignments a JOIN drivers d ON d.id=a.driver_id WHERE a.site_id=${siteId} ORDER BY a.id DESC LIMIT 12`);
 
 export { licenseStatus, LICENSE_LABEL, WARNING_DAYS };
+
+// ---------- access requests ----------
+// A signed-in person with a verified email who is not (yet) one of our users can ask the Admin for access.
+// The Admin approves (linking to an existing person or creating a new user) or rejects.
+export const ACCESS_ROLES = ["DGM", "SENIOR_MANAGER", "SUPERVISOR"] as const;
+export type AccessRole = (typeof ACCESS_ROLES)[number];
+const ACCESS_PENDING_MSG = "You already have a request waiting for approval.";
+
+export type AccessRequestRow = {
+  id: number; email: string; full_name: string; phone: string; requested_role: string; status: string;
+  note: string | null; created_at: Date; decided_at: Date | null; decided_by_name: string | null; result_user_name: string | null;
+};
+
+export async function submitAccessRequest(clerkId: string, email: string, f: { name: string; phone: string; role: string }) {
+  const mail = normalizeEmail(email);
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(mail)) deny("Your account has no verified email address.");
+  const name = f.name.replace(/\s+/g, " ").trim().toUpperCase();
+  if (name.length < 3 || name.length > 100) deny("Enter your full name.");
+  const phone = normalizePhone(f.phone);
+  if (!isValidPhone(phone)) deny(PHONE_MSG);
+  if (!(ACCESS_ROLES as readonly string[]).includes(f.role)) deny("Choose the role you are asking for.");
+  if (await prisma.user.findUnique({ where: { email: mail }, select: { id: true } })) deny("This email already has access. Please sign in again.");
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const waiting = await tx.accessRequest.findFirst({ where: { status: "PENDING", OR: [{ clerkId }, { email: mail }] } });
+      if (waiting) deny(ACCESS_PENDING_MSG);
+      const r = await tx.accessRequest.create({ data: { clerkId, email: mail, fullName: name, phone, requestedRole: f.role as AccessRole } });
+      await audit(null, "ACCESS_REQUESTED", null, `Access requested by ${name} (${mail}) as ${f.role}`, tx);
+      return r.id;
+    });
+  } catch (e: any) {
+    if (e?.code === "P2002") deny(ACCESS_PENDING_MSG); // two clicks at once: the unique index let only one through
+    throw e;
+  }
+}
+
+/** The person's latest request, so the "not authorised" page can say "pending" or "rejected". */
+export const myLatestAccessRequest = (clerkId: string) =>
+  prisma.accessRequest.findFirst({ where: { clerkId }, orderBy: { id: "desc" } });
+
+export async function pendingAccessCount(u: User): Promise<number> {
+  return isAdmin(u) ? prisma.accessRequest.count({ where: { status: "PENDING" } }) : 0;
+}
+
+export async function listAccessRequests(u: User): Promise<AccessRequestRow[]> {
+  if (!isAdmin(u)) deny("Only the Admin can see access requests.");
+  return prisma.$queryRaw<AccessRequestRow[]>(Prisma.sql`
+    SELECT r.id, r.email, r.full_name, r.phone, r.requested_role::text AS requested_role, r.status::text AS status, r.note, r.created_at, r.decided_at,
+           d.name AS decided_by_name, ru.name AS result_user_name
+    FROM access_requests r LEFT JOIN users d ON d.id=r.decided_by LEFT JOIN users ru ON ru.id=r.result_user_id
+    ORDER BY (r.status='PENDING') DESC, r.id DESC LIMIT 60`);
+}
+
+/** Existing people with no login linked yet (the imported supervisors, mostly): an approval can attach the login to them. */
+export async function unlinkedUsers(u: User) {
+  if (!isAdmin(u)) deny("Only the Admin can see this.");
+  return prisma.$queryRaw<{ id: number; name: string; role: string; phone: string | null; site_name: string | null; cluster_name: string | null }[]>(Prisma.sql`
+    SELECT u.id, u.name, u.role::text AS role, u.phone, s.name AS site_name, c.name AS cluster_name
+    FROM users u LEFT JOIN sites s ON s.id=u.site_id LEFT JOIN clusters c ON c.id=u.cluster_id
+    WHERE u.external_auth_id IS NULL AND u.role <> 'ADMIN' ORDER BY u.name`);
+}
+
+/**
+ * Approve: either attach the login to an EXISTING person (keeps their site, history and role), or create a NEW user.
+ * One transaction; the request row is locked so two Admins cannot decide it twice.
+ */
+export async function approveAccessRequest(u: User, requestId: number, o: { linkUserId?: number; role?: string; siteId?: number; clusterId?: number }) {
+  if (!isAdmin(u)) deny("Only the Admin can approve access.");
+  try {
+    return await prisma.$transaction(async (tx) => {
+      const locked = await tx.$queryRaw<{ status: string }[]>(Prisma.sql`SELECT status::text FROM access_requests WHERE id=${requestId} FOR UPDATE`);
+      const row = locked[0] ?? deny("Request not found.");
+      if (row.status !== "PENDING") deny("This request has already been decided.");
+      const req = await tx.accessRequest.findUniqueOrThrow({ where: { id: requestId } });
+
+      let userId: number, label: string;
+      if (o.linkUserId) {
+        const t = (await tx.user.findUnique({ where: { id: o.linkUserId } })) ?? deny("That person no longer exists.");
+        if (t.role === "ADMIN") deny("An Admin account cannot be linked from a request.");
+        if (t.externalAuthId) deny(`${t.name} already has a login linked.`);
+        if (t.email && t.email !== req.email) deny(`${t.name} already has a different email on record (${t.email}).`);
+        await tx.user.update({ where: { id: t.id }, data: { email: req.email, externalAuthId: req.clerkId, ...(t.phone ? {} : { phone: req.phone }) } });
+        userId = t.id; label = `linked to existing ${t.role} ${t.name}`;
+      } else {
+        const role = o.role ?? req.requestedRole;
+        if (!(ACCESS_ROLES as readonly string[]).includes(role)) deny("Choose DGM, Senior Manager or Supervisor.");
+        if (role === "SUPERVISOR" && !o.siteId) deny("Choose the site this supervisor is responsible for.");
+        if (role === "SENIOR_MANAGER" && !o.clusterId) deny("Choose the cluster this Senior Manager is responsible for.");
+        const nu = await tx.user.create({ data: {
+          name: req.fullName, role: role as AccessRole, email: req.email, phone: req.phone, externalAuthId: req.clerkId,
+          ...(role === "SUPERVISOR" ? { siteId: o.siteId } : {}), ...(role === "SENIOR_MANAGER" ? { clusterId: o.clusterId } : {}),
+        } });
+        userId = nu.id; label = `created as ${role}`;
+      }
+      await tx.accessRequest.update({ where: { id: requestId }, data: { status: "APPROVED", decidedAt: new Date(), decidedBy: u.id, resultUserId: userId } });
+      await audit(u.id, "ACCESS_GRANTED", null, `Access granted to ${req.fullName} (${req.email}): ${label}`, tx);
+      return userId;
+    });
+  } catch (e: any) {
+    if (e?.code === "P2002") deny("That email, phone number or login already belongs to another user.");
+    throw e;
+  }
+}
+
+export async function rejectAccessRequest(u: User, requestId: number, note: string) {
+  if (!isAdmin(u)) deny("Only the Admin can reject access.");
+  const r = await prisma.accessRequest.updateMany({ where: { id: requestId, status: "PENDING" }, data: { status: "REJECTED", decidedAt: new Date(), decidedBy: u.id, note: note.trim() || null } });
+  if (r.count !== 1) deny("This request has already been decided.");
+  await audit(u.id, "ACCESS_REJECTED", null, `Access request ${requestId} rejected${note.trim() ? `: ${note.trim()}` : ""}`);
+}

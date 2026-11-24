@@ -1,6 +1,7 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import { requireUser } from "@/lib/auth";
 import * as svc from "@/lib/service";
 
@@ -88,4 +89,24 @@ export async function moveSiteAction(f: FormData) {
 export async function accessAction(f: FormData) {
   const u = await requireUser();
   await run("/admin", () => svc.setDashboardAccess(u, n(f, "uid"), f.get("on") === "1"), "Dashboard access updated.");
+}
+
+/** A signed-in person we do not know yet asks the Admin for access. The email comes from Clerk (verified), never from the form. */
+export async function requestAccessAction(f: FormData) {
+  const { userId } = await auth();
+  if (!userId) redirect("/sign-in");
+  const c = await clerkCurrentUser();
+  const verified = c?.emailAddresses.filter((e) => e.verification?.status === "verified") ?? [];
+  const email = (verified.find((e) => e.id === c?.primaryEmailAddressId) ?? verified[0])?.emailAddress ?? "";
+  await run("/not-authorised", () => svc.submitAccessRequest(userId, email, { name: s(f, "name"), phone: s(f, "phone"), role: s(f, "role") }), "Your request was sent to the Admin.");
+}
+export async function approveAccessAction(f: FormData) {
+  const u = await requireUser();
+  await run("/admin", () => svc.approveAccessRequest(u, n(f, "rid"), {
+    linkUserId: n(f, "link") || undefined, role: s(f, "role") || undefined, siteId: n(f, "site") || undefined, clusterId: n(f, "cluster") || undefined,
+  }), "Access granted. The person can sign in now.");
+}
+export async function rejectAccessAction(f: FormData) {
+  const u = await requireUser();
+  await run("/admin", () => svc.rejectAccessRequest(u, n(f, "rid"), s(f, "note")), "Request rejected.");
 }
