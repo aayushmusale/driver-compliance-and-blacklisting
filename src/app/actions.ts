@@ -1,8 +1,10 @@
 "use server";
 import { redirect } from "next/navigation";
 import { revalidatePath } from "next/cache";
+import { after } from "next/server";
 import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import { requireUser } from "@/lib/auth";
+import { flushOutbox, retryFailedEmails } from "@/lib/outbox";
 import { isAdmin } from "@/lib/roles";
 import { importStaffSheet, planStaffSheet, type PlanItem } from "@/lib/staff-import";
 import * as svc from "@/lib/service";
@@ -59,6 +61,7 @@ export async function joinAction(f: FormData) {
 }
 export async function blacklistAction(f: FormData) {
   const u = await requireUser(); const id = n(f, "id");
+  after(() => flushOutbox().catch(() => undefined)); // send the blacklist emails right after the response, without making the user wait
   await run(`/drivers/${id}`, () => svc.blacklist(u, id, s(f, "remark"), s(f, "mode") === "unblock"), s(f, "mode") === "unblock" ? "Driver unblocked." : "Driver blacklisted: now ineligible and inactive at their site.");
 }
 export async function concernAction(f: FormData) {
@@ -151,4 +154,15 @@ export async function importStaffAction(f: FormData): Promise<StaffUploadView> {
     if (e instanceof svc.Denied) return staffFail(e.message);
     throw e;
   }
+}
+
+export async function sendEmailsNowAction() {
+  const u = await requireUser();
+  await run("/admin", async () => {
+    if (!isAdmin(u)) throw new svc.Denied("Only the Admin can do this.");
+    const requeued = await retryFailedEmails();
+    const r = await flushOutbox();
+    if (!r.configured) throw new svc.Denied("Email sending is not set up yet. Add the SMTP settings to the server configuration first.");
+    return { requeued, ...r };
+  }, "Email queue processed.");
 }

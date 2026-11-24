@@ -8,3 +8,4 @@ data-import/
 .next-test
 src/generated
 Drivers Dataset/
+!.env.example

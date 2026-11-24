@@ -1,7 +1,8 @@
 import { requireUser, roleLabel } from "@/lib/auth";
 import { isAdmin, isTop } from "@/lib/roles";
 import { adminData, listAccessRequests, unlinkedUsers } from "@/lib/service";
-import { accessAction, approveAccessAction, moveSiteAction, rejectAccessAction, runCheckAction } from "@/app/actions";
+import { emailOverview } from "@/lib/outbox";
+import { accessAction, approveAccessAction, moveSiteAction, rejectAccessAction, runCheckAction, sendEmailsNowAction } from "@/app/actions";
 import { Flash, PageHeader, Section } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
 import { StaffUpload } from "@/components/staff-upload";
@@ -15,6 +16,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const pending = requests.filter((r) => r.status === "PENDING");
   const decided = requests.filter((r) => r.status !== "PENDING").slice(0, 10);
   const people = pending.length ? await unlinkedUsers(u) : [];
+  const mail = await emailOverview();
   return (
     <>
       <PageHeader title="Admin">Site and cluster mapping, who can open the dashboard, and the license expiry check.</PageHeader>
@@ -86,6 +88,27 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
       <Section title="Add staff from a sheet" meta="Supervisors, Senior Managers and DGMs">
         <p className="mut mb-5 max-w-[68ch]">Upload an Excel sheet in the template format to add people, or to add the email and number of people who are already in the system. You see a preview first; nothing is saved until you import.</p>
         <StaffUpload />
+      </Section>
+
+      <Section title="Email notifications" meta="Blacklisting is emailed to every user who has an email address">
+        {!mail.configured ? (
+          <div className="msg err !mb-4" role="alert"><span><b>Email sending is not set up yet.</b> Blacklist emails are being saved and will be sent automatically once the mail server settings (<span className="font-mono text-xs">SMTP_HOST</span>, <span className="font-mono text-xs">MAIL_FROM</span> and a login) are added to the server configuration.</span></div>
+        ) : (
+          <p className="mut mb-4">Sending from <b className="text-foreground">{mail.from}</b>.</p>
+        )}
+        <dl className="facts">
+          <div><dt>Waiting to send</dt><dd>{mail.pending}</dd></div>
+          <div><dt>Sent in the last 7 days</dt><dd>{mail.sent7d}</dd></div>
+          <div><dt>Failed after 5 tries</dt><dd className={mail.failed ? "text-red-700" : ""}>{mail.failed}</dd></div>
+          <div><dt>Users without an email</dt><dd>{mail.usersWithoutEmail}</dd></div>
+        </dl>
+        {mail.usersWithoutEmail > 0 && <p className="mut mt-3">People without an email address cannot be emailed. Add their emails with the staff sheet below.</p>}
+        {mail.recentFailures.length > 0 && (
+          <ul className="list mt-5 text-sm">{mail.recentFailures.map((f, i) => (
+            <li key={i} className="!py-2"><b className="font-semibold">{f.toEmail}</b> <span className="text-muted-foreground">· {f.subject} · {f.status === "FAILED" ? "failed" : `retrying (try ${f.attempts})`}</span><br /><span className="text-muted-foreground">{f.lastError}</span></li>
+          ))}</ul>
+        )}
+        <form action={sendEmailsNowAction} className="mt-5"><button className="ghost">Send waiting emails now</button></form>
       </Section>
 
       <Section title="Expiry check">

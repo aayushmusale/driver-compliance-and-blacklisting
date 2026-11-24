@@ -11,7 +11,7 @@ function assertTestDb() {
 export async function resetDb() {
   assertTestDb();
   await prisma.$executeRawUnsafe(
-    "TRUNCATE access_requests, clusters, sites, users, drivers, assignments, licenses, license_documents, blacklist_events, concerns, notifications, audit RESTART IDENTITY CASCADE",
+    "TRUNCATE email_outbox, access_requests, clusters, sites, users, drivers, assignments, licenses, license_documents, blacklist_events, concerns, notifications, audit RESTART IDENTITY CASCADE",
   );
 }
 

@@ -4,6 +4,8 @@ import { putFile, deleteFile } from "./storage";
 import { licenseStatus, daysLeft, LICENSE_LABEL, WARNING_DAYS, licenseNoError, normalizePhone, isValidPhone, PHONE_MSG } from "./status";
 import type { User } from "./auth";
 import { normalizeEmail } from "./identity";
+import { blacklistEmail } from "./emails";
+import { enqueueEmails, flushOutbox } from "./outbox";
 
 // All business rules live here (server-side). Same rules as the SQLite prototype, now on PostgreSQL via Prisma:
 // writes use the typed Prisma client (multi-step writes run in one transaction); the read models that the pages
@@ -277,7 +279,14 @@ export async function blacklist(u: User, id: number, remark: string, unblock = f
     if (unblock && !cur.blacklisted) deny("Driver is not blacklisted.");
     if (!unblock && cur.blacklisted) deny("Driver is already blacklisted.");
 
-    await tx.blacklistEvent.create({ data: { driverId: id, action: unblock ? "UNBLOCK" : "BLACKLIST", remark: why, byUser: u.id, role: u.role } });
+    const ev = await tx.blacklistEvent.create({ data: { driverId: id, action: unblock ? "UNBLOCK" : "BLACKLIST", remark: why, byUser: u.id, role: u.role } });
+    // Blacklisting is emailed to EVERY user who has an email address (supervisors, Senior Managers, DGM and Admin). The emails
+    // are queued in this same transaction, so a blacklisting can never happen without its emails being queued, and vice versa.
+    if (!unblock) {
+      const m = blacklistEmail({ driverName: d.name, driverCode: d.driver_code, siteName: d.site_name ?? d.last_site_name, remark: why, byName: u.name, byRole: u.role, at: ev.at });
+      const people = await tx.user.findMany({ where: { email: { not: null } }, select: { id: true, name: true, email: true } });
+      await enqueueEmails(tx, people.map((p) => ({ to: p.email!, toName: p.name, ...m, kind: "BLACKLIST", dedupeKey: `bl:${ev.id}:${p.id}`, driverId: id })));
+    }
     await tx.driver.update({ where: { id }, data: { blacklisted: !unblock } });
     // Blacklisting makes the driver ineligible AND inactive at their site. Unblocking does not re-activate:
     // a supervisor must add the driver to a site again.
@@ -443,7 +452,10 @@ export async function runScheduledChecks(minMs = 10 * 60 * 1000): Promise<number
   const g = globalThis as unknown as { __lastChecks?: number };
   if (Date.now() - (g.__lastChecks ?? 0) < minMs) return 0;
   g.__lastChecks = Date.now();
-  try { return (await runExpiryCheck()) + (await runProfileCheck()); }
+  try {
+    await flushOutbox().catch(() => undefined); // also retries emails that could not be sent earlier
+    return (await runExpiryCheck()) + (await runProfileCheck());
+  }
   catch (e) { g.__lastChecks = 0; throw e; } // a failed run must not delay the next attempt
 }
 
