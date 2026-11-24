@@ -44,17 +44,21 @@ export async function buildStaffTemplate(sites: string[], clusters: string[]): P
   for (let i = 0; i < n; i++) lists.addRow([STAFF_ROLES[i] ?? null, sites[i] ?? null, clusters[i] ?? null]);
   lists.columns = [{ width: 18 }, { width: 56 }, { width: 24 }];
   const last = (len: number) => Math.max(2, len + 1);
-  // ONE rule per column over the whole range. Setting it cell by cell wrote overlapping rules, which Excel reports as a
-  // damaged file and answers by silently dropping the dropdowns.
+  // The dropdown sources live on the SAME sheet (hidden columns H to J). A same-sheet range is the one form every spreadsheet
+  // program reads the same way (Excel on Windows and Mac, Excel Online, Google Sheets, LibreOffice); cross-sheet and named
+  // ranges are not. The visible "Lists" sheet is only a reference for people.
+  const source = (col: number, title: string, values: readonly string[]) => {
+    ws.getCell(1, col).value = title;
+    values.forEach((v, i) => { ws.getCell(i + 2, col).value = v; });
+    ws.getColumn(col).hidden = true;
+  };
+  source(8, "RolesList", STAFF_ROLES); source(9, "SitesList", sites); source(10, "ClustersList", clusters);
+  // ONE rule per column over the whole range (cell-by-cell rules overlapped and Excel dropped them).
   const dropdown = (range: string, list: string, title: string, error: string) =>
-    (ws as any).dataValidations.add(range, /* exceljs: range-level API, missing from its typings */  { type: "list", allowBlank: true, formulae: [list], showErrorMessage: true, errorTitle: title, error });
-  // Role is an inline list; Site and Cluster point at NAMED ranges on the Lists sheet. Named ranges are the most widely
-  // supported way to feed a dropdown from another sheet (Excel, older Excel versions, Excel Online, LibreOffice).
-  wb.definedNames.add(`Lists!$B$2:$B$${last(sites.length)}`, "SiteList");
-  wb.definedNames.add(`Lists!$C$2:$C$${last(clusters.length)}`, "ClusterList");
-  dropdown("B2:B301", `"${STAFF_ROLES.join(",")}"`, "Role", "Choose SUPERVISOR, SENIOR_MANAGER or DGM.");
-  dropdown("E2:E301", "SiteList", "Site", "Choose a site from the list (see the Lists sheet).");
-  dropdown("F2:F301", "ClusterList", "Cluster", "Choose a cluster from the list (see the Lists sheet).");
+    (ws as any).dataValidations.add(range, /* exceljs: range-level API, missing from its typings */ { type: "list", allowBlank: true, formulae: [list], showErrorMessage: true, errorTitle: title, error });
+  dropdown("B2:B301", `$H$2:$H$${last(STAFF_ROLES.length)}`, "Role", "Choose SUPERVISOR, SENIOR_MANAGER or DGM.");
+  dropdown("E2:E301", `$I$2:$I$${last(sites.length)}`, "Site", "Choose a site from the list (see the Lists sheet).");
+  dropdown("F2:F301", `$J$2:$J$${last(clusters.length)}`, "Cluster", "Choose a cluster from the list (see the Lists sheet).");
 
   const help = wb.addWorksheet("Instructions");
   help.columns = [{ width: 24 }, { width: 100 }];
@@ -142,9 +146,15 @@ export async function planStaffSheet(buf: Buffer): Promise<StaffPlan> {
     if (phoneSeen.has(r.phone)) { bad(r.row, `Contact Number ${r.phone} is already used in row ${phoneSeen.get(r.phone)} of this sheet.`); continue; }
     emailSeen.set(r.email, r.row); phoneSeen.set(r.phone, r.row);
 
-    const site = r.site ? siteBy.get(key(r.site)) : undefined, cluster = r.cluster ? clusterBy.get(key(r.cluster)) : undefined;
-    if (r.role === "SUPERVISOR" && !site) { if (r.site) bad(r.row, `Site "${r.site}" does not exist. Pick a site from the dropdown.`); continue; }
-    if (r.role === "SENIOR_MANAGER" && !cluster) { if (r.cluster) bad(r.row, `Cluster "${r.cluster}" does not exist. Pick a cluster from the dropdown.`); continue; }
+    // Exact name first. If the Admin typed a part of it (for example "Akurdi") and exactly ONE site contains every word,
+    // that site is used and the preview shows which one; otherwise the row is refused with the closest names.
+    const closest = (input: string, names: string[]) => { const words = key(input).split(" ").filter((x) => x.length > 1); return words.length ? names.filter((nm) => words.every((x) => key(nm).includes(x))) : []; };
+    let site = r.site ? siteBy.get(key(r.site)) : undefined, cluster = r.cluster ? clusterBy.get(key(r.cluster)) : undefined;
+    let resolved = "";
+    if (r.site && !site) { const hit = closest(r.site, sites.map((x) => x.name)); if (hit.length === 1) { site = siteBy.get(key(hit[0])); resolved = `Site "${r.site}" matched to ${hit[0]}`; } else { bad(r.row, `Site "${r.site}" does not exist.${hit.length ? ` Did you mean: ${hit.slice(0, 3).join("; ")}?` : " Use a site from the Lists sheet."}`); continue; } }
+    if (r.cluster && !cluster) { const hit = closest(r.cluster, clusters.map((x) => x.name)); if (hit.length === 1) { cluster = clusterBy.get(key(hit[0])); resolved = `Cluster "${r.cluster}" matched to ${hit[0]}`; } else { bad(r.row, `Cluster "${r.cluster}" does not exist.${hit.length ? ` Did you mean: ${hit.slice(0, 3).join("; ")}?` : " Use a cluster from the Lists sheet."}`); continue; } }
+    if (r.role === "SUPERVISOR" && !site) continue;
+    if (r.role === "SENIOR_MANAGER" && !cluster) continue;
     const where = r.role === "SUPERVISOR" ? site!.name : r.role === "SENIOR_MANAGER" ? cluster!.name : "All sites";
 
     // the same person already in the system (typically an imported supervisor without an email)?
@@ -156,7 +166,7 @@ export async function planStaffSheet(buf: Buffer): Promise<StaffPlan> {
     if (phoneOwner && phoneOwner.id !== target?.id) { bad(r.row, `Contact Number ${r.phone} already belongs to ${phoneOwner.name}.`); continue; }
 
     const base = { row: r.row, name: r.name, role: r.role, email: r.email, phone: r.phone, where, siteId: site?.id ?? null, clusterId: cluster?.id ?? null };
-    if (!target) { items.push({ ...base, action: "create" }); continue; }
+    if (!target) { items.push({ ...base, action: "create", ...(resolved ? { note: resolved } : {}) }); continue; }
     if (target.email && target.email !== r.email) { bad(r.row, `${target.name} already has a different email on record (${target.email}).`); continue; }
     const changes = !target.email || target.phone !== r.phone;
     items.push({ ...base, userId: target.id, action: changes ? "update" : "unchanged", note: changes ? `Adds ${[!target.email && "email", target.phone !== r.phone && "contact number"].filter(Boolean).join(" and ")} to the existing person` : "Already up to date" });

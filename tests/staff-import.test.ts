@@ -25,7 +25,7 @@ describe("the template", () => {
     const wb = new ExcelJS.Workbook(); await wb.xlsx.load(buf as any);
     expect(wb.worksheets.map((s) => s.name)).toEqual(["Staff", "Lists", "Instructions"]);
     const staff = wb.getWorksheet("Staff")!;
-    expect((staff.getRow(1).values as any[]).slice(1)).toEqual([...STAFF_HEADERS]);
+    expect((staff.getRow(1).values as any[]).slice(1, 7)).toEqual([...STAFF_HEADERS]);
     expect(staff.getRow(2).getCell(1).value).toBeNull();
     expect(staff.getCell("B2").dataValidation?.type).toBe("list");
     const lists = wb.getWorksheet("Lists")!;
@@ -38,11 +38,13 @@ describe("the template", () => {
     const zip = await JSZip.loadAsync(await buildStaffTemplate(["Site A", "Site B"], ["Cluster 1"]));
     const xml = await zip.file("xl/worksheets/sheet1.xml")!.async("string");
     const rules = [...xml.matchAll(/<dataValidation [^>]*sqref="([^"]+)"[^>]*><formula1>([^<]+)<\/formula1>/g)].map((m) => [m[1], m[2].replace(/&quot;/g, '"')]);
-    expect(rules).toEqual([["B2:B301", '"SUPERVISOR,SENIOR_MANAGER,DGM"'], ["E2:E301", "SiteList"], ["F2:F301", "ClusterList"]]);
-    // the named ranges the Site and Cluster dropdowns use must exist in the workbook and cover the lists
-    const book = await zip.file("xl/workbook.xml")!.async("string");
-    expect(book).toContain('<definedName name="SiteList">Lists!$B$2:$B$3</definedName>');
-    expect(book).toContain('<definedName name="ClusterList">Lists!$C$2</definedName>');
+    // same-sheet source ranges (hidden columns H to J), the form every spreadsheet program reads the same way
+    expect(rules).toEqual([["B2:B301", "$H$2:$H$4"], ["E2:E301", "$I$2:$I$3"], ["F2:F301", "$J$2:$J$2"]]);
+    expect(xml).not.toMatch(/<formula1>[^<]*!/); // no cross-sheet references
+    const wb = new ExcelJS.Workbook(); await wb.xlsx.load((await zip.generateAsync({ type: "nodebuffer" })) as any);
+    const staff = wb.getWorksheet("Staff")!;
+    expect([staff.getCell("H2").value, staff.getCell("H4").value, staff.getCell("I2").value, staff.getCell("I3").value, staff.getCell("J2").value]).toEqual(["SUPERVISOR", "DGM", "Site A", "Site B", "Cluster 1"]);
+    expect([8, 9, 10].every((c) => staff.getColumn(c).hidden)).toBe(true);
   });
 
   it("is accepted by the reader as an empty sheet, with a clear message", async () => {
@@ -109,6 +111,22 @@ describe("checking against the database", () => {
     expect(p.errors.map((e) => e.message)).toEqual([
       expect.stringMatching(/Site "Nowhere Plant" does not exist/), expect.stringMatching(/Cluster "Cluster 99" does not exist/),
       expect.stringMatching(/Email same@example.com is already used in row 4/), expect.stringMatching(/Contact Number 9000000001 is already used in row 4/),
+    ]);
+  });
+
+  it("accepts a part of a site name when exactly one site matches, and shows which one; refuses ambiguous or unknown names with suggestions", async () => {
+    await prisma.site.update({ where: { id: w.sites.sA.id }, data: { name: "BAJAJ AUTO LTD AKURDI" } });
+    await prisma.site.update({ where: { id: w.sites.sB.id }, data: { name: "BAJAJ AUTO LTD WALUJ" } });
+    const p = await planStaffSheet(await sheet([
+      sup("Asha Patil", "a@example.com", "9876543210", "akurdi"),
+      sup("Ben Joshi", "b@example.com", "9876543211", "bajaj auto"),
+      sup("Cara Rao", "c@example.com", "9876543212", "Pune Plant"),
+    ]));
+    expect(p.items).toHaveLength(1);
+    expect(p.items[0]).toMatchObject({ row: 2, where: "BAJAJ AUTO LTD AKURDI", note: 'Site "akurdi" matched to BAJAJ AUTO LTD AKURDI' });
+    expect(p.errors.map((e) => e.message)).toEqual([
+      'Site "bajaj auto" does not exist. Did you mean: BAJAJ AUTO LTD AKURDI; BAJAJ AUTO LTD WALUJ?',
+      'Site "Pune Plant" does not exist. Use a site from the Lists sheet.',
     ]);
   });
 
