@@ -1,29 +1,20 @@
-import Link from "next/link";
 import { requireUser } from "@/lib/auth";
-import { searchDrivers, driversInSites, driverRows } from "@/lib/service";
+import { searchDrivers, driverRows } from "@/lib/service";
+import { PageHeader } from "@/components/ui";
 import { DriversTable } from "@/components/tables";
 
 export default async function Drivers({ searchParams }: { searchParams: Promise<{ q?: string }> }) {
   const u = await requireUser();
   const { q = "" } = await searchParams;
-  const supervisor = u.role === "SUPERVISOR";
-  // A site supervisor only ever receives their own site's drivers; the company vault is for Senior Managers and the DGM.
-  const rows = driverRows(u, supervisor ? driversInSites([u.site_id!]) : searchDrivers(q));
+  // The driver vault is the complete list of drivers, open to every signed-in user. Acting on a driver is still limited by role and site.
+  // Everything is loaded once; the search box in the table filters it as you type (a link with ?q= opens it pre-filled).
+  const rows = driverRows(u, await searchDrivers(""));
   return (
     <>
-      <h1>{supervisor ? `Drivers of ${u.site_name}` : "Driver vault"}</h1>
-      {supervisor ? (
-        <p className="mut" style={{ marginBottom: "1rem" }}>You see only your own site's drivers. To check whether any other person is blacklisted, use <Link href="/check">Blacklist check</Link>.</p>
-      ) : (
-        <>
-          <p className="mut">Search the whole company vault by name, driver ID, contact number or license number. Then filter any column below.</p>
-          <form className="row card"><input name="q" defaultValue={q} placeholder="Search name, driver ID, phone, license no…" style={{ width: 380 }} /><button>Search vault</button>
-            {q && <Link href="/drivers">Clear</Link>}</form>
-        </>
-      )}
-      <div className="card">
-        <DriversTable rows={rows} showSite={!supervisor} showCluster={!supervisor} />
-      </div>
+      <PageHeader title="Driver vault">
+        Every driver in the company, with license status and whether they are blacklisted.{u.role === "SUPERVISOR" ? " You can act only on drivers at your own site." : ""}
+      </PageHeader>
+      <DriversTable key={q} rows={rows} showSite showCluster large initialQuery={q} />
     </>
   );
 }

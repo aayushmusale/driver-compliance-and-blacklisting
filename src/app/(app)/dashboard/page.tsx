@@ -1,52 +1,69 @@
 import Link from "next/link";
+import { ArrowRight } from "lucide-react";
+import { isTop } from "@/lib/roles";
 import { requireUser } from "@/lib/auth";
 import { overview, listConcerns, driversInSites, driverRows, scopeSiteIds } from "@/lib/service";
-import { Kpi } from "@/components/ui";
+import { PageHeader, Section, StatStrip, type Stat } from "@/components/ui";
 import { DriversTable, SitesTable } from "@/components/tables";
+import { DRIVER_PRESETS } from "@/components/driver-presets";
 import { WARNING_DAYS } from "@/lib/status";
 
-export default async function Dashboard() {
+export default async function Dashboard({ searchParams }: { searchParams: Promise<{ preset?: string }> }) {
   const u = await requireUser();
   if (u.role !== "SUPERVISOR" && !u.dashboard_access)
-    return <div className="card"><h1>No dashboard access</h1><p>The DGM has not enabled dashboard access for your login. Please contact the DGM.</p></div>;
+    return <PageHeader title="No dashboard access">Dashboard access has not been enabled for your login. Please contact the Admin.</PageHeader>;
 
-  const o = overview(u);
-  const openConcerns = listConcerns(u).filter((c) => c.status === "OPEN");
-  const rows = driverRows(u, driversInSites(scopeSiteIds(u)));
-  const title = u.role === "DGM" ? "All sites" : u.role === "SENIOR_MANAGER" ? `${u.cluster_name} · my sites` : u.site_name;
+  const { preset } = await searchParams;
+  const initialPreset = DRIVER_PRESETS.some((p) => p.label === preset) ? preset : undefined;
+  const o = await overview(u);
+  const openConcerns = (await listConcerns(u)).filter((c) => c.status === "OPEN");
+  const rows = driverRows(u, await driversInSites(await scopeSiteIds(u)));
+  const title = isTop(u) ? "All sites" : u.role === "SENIOR_MANAGER" ? `${u.cluster_name} · my sites` : u.site_name;
+  const reviewer = u.role !== "SUPERVISOR";
+
+  const stats: Stat[] = [
+    { value: o.tot.total, label: "Active drivers" },
+    { value: o.tot.EXPIRED, label: "Licenses expired", tone: "red", href: "/dashboard?preset=Expired#drivers" },
+    { value: o.tot.EXPIRING, label: `Expiring within ${WARNING_DAYS} days`, tone: "amber", href: "/dashboard?preset=Expiring%20soon#drivers" },
+    { value: o.tot.UNVERIFIED, label: "Unverified, no scan confirmed", tone: "gray", href: "/dashboard?preset=Unverified#drivers" },
+    { value: o.blacklisted.length, label: "Blacklisted", tone: "red", href: "/dashboard?preset=Blacklisted#drivers" },
+    ...(reviewer ? [{ value: openConcerns.length, label: "Open concerns", tone: "amber", href: "/concerns?status=OPEN" } as Stat] : []),
+  ];
 
   return (
     <>
-      <h1>Dashboard — {title}</h1>
-      <p className="mut" style={{ marginBottom: "1rem" }}>License alert window: {WARNING_DAYS} days before expiry. License status, blacklist status and eligibility are shown separately. Every table can be searched, filtered and sorted.</p>
-      <div className="grid g4" style={{ marginBottom: "1rem" }}>
-        <Kpi v={o.tot.total} l="Active drivers" />
-        <Kpi v={o.tot.EXPIRED} l="Licenses expired" tone="red" />
-        <Kpi v={o.tot.EXPIRING} l={`Expiring within ${WARNING_DAYS} days`} tone="amber" />
-        <Kpi v={o.tot.PENDING} l="Pending verification" tone="gray" />
-        <Kpi v={o.blacklisted.length} l="Blacklisted drivers" tone="red" icon="ban" />
-        {u.role !== "SUPERVISOR" && <Kpi v={openConcerns.length} l="Open concerns" tone="amber" icon="concern" />}
-      </div>
+      <PageHeader title={title}>
+        License alerts start {WARNING_DAYS} days before expiry. License status, blacklist status and eligibility are tracked separately.
+      </PageHeader>
 
-      {u.role !== "SUPERVISOR" && (
-        <div className="card">
-          <h2>Site-wise license status</h2>
-          <p className="leg mut"><span><i style={{ background: "#dc2626" }} />Expired</span><span><i style={{ background: "#f59e0b" }} />Expiring soon</span><span><i style={{ background: "#94a3b8" }} />Pending</span><span><i style={{ background: "#16a34a" }} />Valid</span>
-            <span>· Click a site to open all its drivers and details</span></p>
-          <SitesTable rows={o.siteRows} showCluster={u.role === "DGM"} />
-        </div>
+      <StatStrip items={stats} />
+
+      {reviewer && (
+        <Section title="Sites" meta="Select a site to open all its drivers" className="mt-14">
+          <div className="leg">
+            <span><i style={{ background: "#c2281c" }} />Expired</span><span><i style={{ background: "#d98a14" }} />Expiring soon</span>
+            <span><i style={{ background: "#b8b0a6" }} />No expiry date</span><span><i style={{ background: "#2e8a5b" }} />Valid</span>
+          </div>
+          <SitesTable rows={o.siteRows} showCluster={isTop(u)} />
+        </Section>
       )}
 
-      <div className="card">
-        <h2>{u.role === "SUPERVISOR" ? `Drivers at ${u.site_name}` : u.role === "DGM" ? "All drivers" : `Drivers in ${u.cluster_name}`} <span className="mut">({rows.length})</span></h2>
-        <DriversTable rows={rows} showSite={u.role !== "SUPERVISOR"} showCluster={u.role === "DGM"} />
-      </div>
+      <Section id="drivers" title={u.role === "SUPERVISOR" ? `Drivers at ${u.site_name}` : isTop(u) ? "All drivers" : `Drivers in ${u.cluster_name}`} meta={`${rows.length} in total`} className="mt-14">
+        <DriversTable key={initialPreset ?? "all"} rows={rows} showSite={u.role !== "SUPERVISOR"} showCluster={isTop(u)} initialPreset={initialPreset} />
+      </Section>
 
-      {u.role !== "SUPERVISOR" && openConcerns.length > 0 && (
-        <div className="card">
-          <h2>Open concerns <span className="mut">({openConcerns.length})</span></h2>
-          {openConcerns.slice(0, 5).map((c) => <p key={c.id}><b>{c.driver_name}</b> ({c.site_name}): {c.text.slice(0, 110)} <Link href="/concerns">Review</Link></p>)}
-        </div>
+      {reviewer && openConcerns.length > 0 && (
+        <Section title="Open concerns" meta={<Link href="/concerns" className="inline-flex items-center gap-1 font-medium">Review all <ArrowRight className="h-3.5 w-3.5" /></Link>} className="mt-14">
+          <ul className="list">
+            {openConcerns.slice(0, 5).map((c) => (
+              <li key={c.id} className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
+                <Link href={`/drivers/${c.driver_id}`} className="font-semibold text-foreground no-underline hover:text-primary hover:underline">{c.driver_name}</Link>
+                <span className="text-sm text-muted-foreground">{c.site_name}</span>
+                <span className="basis-full text-[0.92rem] text-foreground/80">{c.text.length > 140 ? c.text.slice(0, 140) + "…" : c.text}</span>
+              </li>
+            ))}
+          </ul>
+        </Section>
       )}
     </>
   );

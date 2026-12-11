@@ -9,8 +9,13 @@ export function daysLeft(expiry?: string | null): number | null {
   return Math.round((new Date(expiry + "T00:00:00Z").getTime() - t) / 86400000);
 }
 
+/**
+ * Status comes from the expiry DATE alone. Whether the license has been verified against a scan is a separate marker
+ * (shown as "Unverified"), so an expired imported license is still highlighted as Expired.
+ * PENDING now only means "no expiry date on record".
+ */
 export function licenseStatus(l: { expiry?: string | null; verified?: number | null } | null | undefined): LicenseStatus {
-  if (!l || !l.verified || !l.expiry) return "PENDING";
+  if (!l || !l.expiry) return "PENDING";
   const d = daysLeft(l.expiry)!;
   if (d < 0) return "EXPIRED";
   if (d <= WARNING_DAYS) return "EXPIRING";
@@ -18,7 +23,7 @@ export function licenseStatus(l: { expiry?: string | null; verified?: number | n
 }
 
 export const LICENSE_LABEL: Record<LicenseStatus, string> = {
-  VALID: "Valid", EXPIRING: "Expiring soon", EXPIRED: "Expired", PENDING: "Pending verification",
+  VALID: "Valid", EXPIRING: "Expiring soon", EXPIRED: "Expired", PENDING: "No expiry date",
 };
 
 // Eligibility is driven by blacklisting only (an expired license is highlighted for action, per brief 7.3).
@@ -39,4 +44,13 @@ export function licenseNoError(n: string): string | null {
 }
 export const isValidLicenseNo = (n: string) => licenseNoError(n) === null;
 
-export const maskLicense = (n?: string | null) => (n ? "•••• " + n.slice(-4) : "—");
+/** Contact number: keeps digits only and drops a leading +91 / 91 / 0, so "+91 98765-43210" becomes "9876543210". */
+export function normalizePhone(p: string): string {
+  let d = p.replace(/\D/g, "");
+  if (d.length === 12 && d.startsWith("91")) d = d.slice(2);
+  else if (d.length === 11 && d.startsWith("0")) d = d.slice(1);
+  return d;
+}
+export const PHONE_MSG = "Contact number must be exactly 10 digits.";
+export const isValidPhone = (p: string) => /^[0-9]{10}$/.test(p);
+

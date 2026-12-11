@@ -1,0 +1,345 @@
+// Driver Compliance Platform: production schema (PostgreSQL).
+// Same rules as the SQLite prototype (src/lib/db.ts). Columns keep their snake_case names via @map.
+// Rules Prisma cannot express (CHECK constraints, partial unique index) live in the migration SQL.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Role {
+  SUPERVISOR
+  SENIOR_MANAGER
+  DGM
+  ADMIN
+  SUPER_ADMIN
+}
+
+enum AccessStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+enum Source {
+  IMPORT // loaded from the existing driver sheet
+  MANUAL // added through the app
+}
+
+enum LicenseStatus {
+  PENDING  // not yet confirmed against the physical license / image
+  VERIFIED // supervisor compared with the document and confirmed
+}
+
+enum BlacklistAction {
+  BLACKLIST
+  UNBLOCK
+}
+
+enum ConcernStatus {
+  OPEN
+  RESOLVED
+  DISMISSED
+}
+
+enum NotificationKind {
+  EXPIRED
+  EXPIRING
+  BLACKLIST
+  UNBLOCK
+  CONCERN
+  CONCERN_UPDATE
+  INCOMPLETE_PROFILE
+  CONCERN_ESCALATED     // a concern nobody acted on for 48 hours moved up to this person
+  SHEET_IMPORT          // a sheet import added or changed drivers (sent to the DGM and the Senior Managers concerned)
+}
+
+model Cluster {
+  id    Int    @id @default(autoincrement())
+  name  String
+  sites Site[]
+  users User[]
+
+  @@map("clusters")
+}
+
+model Site {
+  id          Int          @id @default(autoincrement())
+  name        String       @unique
+  code        String?      @unique                     // prefix of this site's Driver IDs, e.g. BAKR for BAKR-0001
+  clusterId   Int?         @map("cluster_id")
+  cluster     Cluster?     @relation(fields: [clusterId], references: [id])
+  users       User[]
+  assignments Assignment[]
+  concerns    Concern[]
+  units       Unit[]
+  mappings    SiteMapping[]
+
+  @@map("sites")
+}
+
+// A site has several units (e.g. "SCHOOL BUS (AKURDI)"); all of them share the site's supervisor. Names are stored upper-case.
+model Unit {
+  id        Int      @id @default(autoincrement())
+  siteId    Int      @map("site_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  site      Site     @relation(fields: [siteId], references: [id])
+  drivers   Driver[]
+
+  @@unique([siteId, name])
+  @@map("units")
+}
+
+// How the SFM sheet's Customer Name (and optionally Unit Name) maps to a site. unit null = every row of that customer.
+// Migration adds: UNIQUE (customer, COALESCE(unit, '')).
+model SiteMapping {
+  id        Int      @id @default(autoincrement())
+  customer  String   // upper-case, spaces squashed
+  unit      String?  // upper-case, spaces squashed
+  siteId    Int      @map("site_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@map("site_mappings")
+}
+
+model User {
+  id              Int       @id @default(autoincrement())
+  name            String
+  role            Role
+  siteId          Int?      @map("site_id")
+  clusterId       Int?      @map("cluster_id")
+  // sign-in identity: a verified Clerk phone or email is matched to these on first login (Phase 3)
+  phone           String?   @unique              // 10 digits
+  email           String?   @unique              // lower case
+  dashboardAccess Boolean   @default(true) @map("dashboard_access")
+  // set when real auth (Clerk) is wired in Phase 3
+  externalAuthId  String?   @unique @map("external_auth_id")
+  site            Site?     @relation(fields: [siteId], references: [id])
+  cluster         Cluster?  @relation(fields: [clusterId], references: [id])
+
+  driversCreated   Driver[]          @relation("DriverCreatedBy")
+  blacklistEvents  BlacklistEvent[]
+  concernsRaised   Concern[]         @relation("ConcernRaisedBy")
+  concernsRouted   Concern[]         @relation("ConcernRoutedTo")
+  notifications    Notification[]
+  audits           Audit[]
+  accessDecided    AccessRequest[]   @relation("AccessDecidedBy")
+  accessResult     AccessRequest[]   @relation("AccessResultUser")
+
+  @@map("users")
+}
+
+model Driver {
+  id          Int       @id @default(autoincrement())
+  driverCode  String    @unique @map("driver_code") // e.g. BCP1-0001
+  name        String
+  phone       String?                               // 10 digits when present (CHECK in migration); missing for some imported drivers
+  location    String                                // site location
+  unitId      Int?      @map("unit_id")             // the unit inside the site this driver works at (cleared when the driver changes site)
+  unit        Unit?     @relation(fields: [unitId], references: [id])
+  birthDate   DateTime? @map("birth_date") @db.Date
+  blacklisted Boolean   @default(false)
+  source      Source    @default(MANUAL)
+  importBatch String?   @map("import_batch")
+  createdBy   Int?      @map("created_by")
+  createdAt   DateTime  @default(now()) @map("created_at")
+  creator     User?     @relation("DriverCreatedBy", fields: [createdBy], references: [id])
+
+  license     License?
+  assignments Assignment[]
+  events      BlacklistEvent[]
+  concerns    Concern[]
+
+  @@index([importBatch])
+  @@map("drivers")
+}
+
+// One row per stay at a site. active=true means the driver currently works there.
+// Migration adds: UNIQUE (driver_id) WHERE active  => a driver is active at only one site.
+model Assignment {
+  id         Int       @id @default(autoincrement())
+  driverId   Int       @map("driver_id")
+  siteId     Int       @map("site_id")
+  active     Boolean   @default(true)
+  fromDate   DateTime  @map("from_date") @db.Date
+  toDate     DateTime? @map("to_date") @db.Date
+  addedBy    Int?      @map("added_by")
+  releasedBy Int?      @map("released_by")
+  driver     Driver    @relation(fields: [driverId], references: [id])
+  site       Site      @relation(fields: [siteId], references: [id])
+
+  @@index([siteId, active])
+  @@map("assignments")
+}
+
+model License {
+  id         Int           @id @default(autoincrement())
+  driverId   Int           @unique @map("driver_id")
+  number     String        @unique // normalized: upper-case, 15 alphanumeric (CHECK in migration)
+  expiry     DateTime      @db.Date
+  status     LicenseStatus @default(PENDING)
+  addedBy    Int?          @map("added_by")
+  verifiedBy Int?          @map("verified_by")
+  verifiedAt DateTime?     @map("verified_at")
+  updatedAt  DateTime      @default(now()) @updatedAt @map("updated_at")
+  driver     Driver        @relation(fields: [driverId], references: [id])
+  documents  LicenseDocument[]
+
+  @@index([expiry])
+  @@map("licenses")
+}
+
+// Images/PDFs of a license. s3Key is null for imported drivers who have no document yet.
+// Bulk license data comes in via sheet import and is verified before upload; no OCR scanning is planned.
+model LicenseDocument {
+  id            Int      @id @default(autoincrement())
+  licenseId     Int      @map("license_id")
+  s3Key         String?  @map("s3_key")
+  fileName      String?  @map("file_name")
+  uploadedBy    Int?     @map("uploaded_by")
+  uploadedAt    DateTime @default(now()) @map("uploaded_at")
+  license       License  @relation(fields: [licenseId], references: [id])
+
+  @@index([licenseId])
+  @@map("license_documents")
+}
+
+// Append-only history. The app never updates or deletes these rows.
+model BlacklistEvent {
+  id       Int             @id @default(autoincrement())
+  driverId Int             @map("driver_id")
+  action   BlacklistAction
+  remark   String
+  byUser   Int             @map("by_user")
+  role     Role
+  at       DateTime        @default(now())
+  driver   Driver          @relation(fields: [driverId], references: [id])
+  user     User            @relation(fields: [byUser], references: [id])
+
+  @@index([driverId, at])
+  @@map("blacklist_events")
+}
+
+model Concern {
+  id         Int           @id @default(autoincrement())
+  driverId   Int           @map("driver_id")
+  siteId     Int           @map("site_id")
+  raisedBy   Int           @map("raised_by")
+  routedTo   Int?          @map("routed_to")
+  text       String
+  status     ConcernStatus @default(OPEN)
+  resolution String?
+  resolvedBy Int?          @map("resolved_by")
+  createdAt  DateTime      @default(now()) @map("created_at")
+  resolvedAt DateTime?     @map("resolved_at")
+  driver     Driver        @relation(fields: [driverId], references: [id])
+  site       Site          @relation(fields: [siteId], references: [id])
+  raiser     User          @relation("ConcernRaisedBy", fields: [raisedBy], references: [id])
+  router     User?         @relation("ConcernRoutedTo", fields: [routedTo], references: [id])
+  level      Int           @default(1)                       // highest level reached: 1 Senior Manager, 2 DGM, 3 Admin, 4 Super Admin
+  levelSince DateTime      @default(now()) @map("level_since") // when it reached that level: the 48 hours count from here
+  escalations ConcernEscalation[]
+
+  @@index([status, siteId])
+  @@map("concerns")
+}
+
+// One row each time a concern moves up, with the note about who did not act.
+model ConcernEscalation {
+  id        Int      @id @default(autoincrement())
+  concernId Int      @map("concern_id")
+  level     Int      // the level it moved TO
+  at        DateTime
+  note      String
+  concern   Concern  @relation(fields: [concernId], references: [id], onDelete: Cascade)
+
+  @@index([concernId])
+  @@map("concern_escalations")
+}
+
+model Notification {
+  id        Int              @id @default(autoincrement())
+  userId    Int              @map("user_id")
+  kind      NotificationKind
+  message   String
+  driverId  Int?             @map("driver_id")
+  dedupeKey String?          @unique @map("dedupe_key") // makes the daily expiry check idempotent
+  read      Boolean          @default(false)
+  createdAt DateTime         @default(now()) @map("created_at")
+  user      User             @relation(fields: [userId], references: [id])
+
+  @@index([userId, read])
+  @@map("notifications")
+}
+
+model Audit {
+  id       Int      @id @default(autoincrement())
+  at       DateTime @default(now())
+  userId   Int?     @map("user_id")
+  action   String
+  driverId Int?     @map("driver_id")
+  detail   String?
+  user     User?    @relation(fields: [userId], references: [id])
+
+  @@index([driverId])
+  @@index([at])
+  @@map("audit")
+}
+
+// A signed-in person (verified email) who is not yet a user asks the Admin for access.
+model AccessRequest {
+  id            Int          @id @default(autoincrement())
+  clerkId       String       @map("clerk_id")
+  email         String                                  // verified by Clerk, lower case
+  fullName      String       @map("full_name")
+  phone         String                                  // 10 digits, as typed (not verified: no SMS)
+  requestedRole Role         @map("requested_role")     // never ADMIN (CHECK in migration)
+  status        AccessStatus @default(PENDING)
+  note          String?                                 // Admin's note, e.g. why it was rejected
+  createdAt     DateTime     @default(now()) @map("created_at")
+  decidedAt     DateTime?    @map("decided_at")
+  decidedBy     Int?         @map("decided_by")
+  resultUserId  Int?         @map("result_user_id")
+  decider       User?        @relation("AccessDecidedBy", fields: [decidedBy], references: [id], onDelete: SetNull)
+  resultUser    User?        @relation("AccessResultUser", fields: [resultUserId], references: [id], onDelete: SetNull)
+
+  @@index([status])
+  @@map("access_requests")
+}
+
+enum EmailStatus {
+  PENDING
+  SENDING
+  SENT
+  FAILED
+}
+
+// Every email the app wants to send is written here in the same transaction as the event that causes it, then sent and
+// retried by the mailer. A mail server outage or a crash can delay an email but never lose it.
+model EmailOutbox {
+  id            Int         @id @default(autoincrement())
+  toEmail       String      @map("to_email")
+  toName        String?     @map("to_name")
+  subject       String
+  bodyText      String      @map("body_text")
+  bodyHtml      String?     @map("body_html")
+  kind          String                                   // e.g. BLACKLIST
+  dedupeKey     String      @unique @map("dedupe_key")   // one email per event per person, even if enqueued twice
+  driverId      Int?        @map("driver_id")
+  status        EmailStatus @default(PENDING)
+  attempts      Int         @default(0)
+  lastError     String?     @map("last_error")
+  nextAttemptAt DateTime    @default(now()) @map("next_attempt_at")
+  lockedAt      DateTime?   @map("locked_at")
+  createdAt     DateTime    @default(now()) @map("created_at")
+  sentAt        DateTime?   @map("sent_at")
+
+  @@index([status, nextAttemptAt])
+  @@map("email_outbox")
+}

@@ -1,3 +1,11 @@
 node_modules
 .next
 data
+
+.env
+.env.*
+data-import/
+.next-test
+src/generated
+Drivers Dataset/
+!.env.example

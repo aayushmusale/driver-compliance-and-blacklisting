@@ -1,25 +1,33 @@
 import Link from "next/link";
+import { Search } from "lucide-react";
 import { requireUser } from "@/lib/auth";
 import { blacklistCheck } from "@/lib/service";
 import { CheckResults } from "@/components/check-results";
+import { PageHeader } from "@/components/ui";
 
 export default async function Check({ searchParams }: { searchParams: Promise<{ q?: string; err?: string }> }) {
   const u = await requireUser();
   const { q = "", err } = await searchParams;
-  const res = blacklistCheck(u, q);
+  const res = await blacklistCheck(u, q);
   return (
     <>
-      <h1>Blacklist check</h1>
-      {err && <div className="msg err">{err}</div>}
-      <p className="mut" style={{ marginBottom: "1rem" }}>Before adding a new driver, check here whether they are blacklisted. Search by exact Driver ID, Driver Name or License Number. You see only the blacklist status and remark; other sites' driver records are not visible to you.</p>
-      <form className="row card">
-        <input name="q" defaultValue={q} placeholder="Driver ID, Driver Name or License Number" style={{ width: 380 }} autoFocus />
-        <button>Check</button>{q && <Link href="/check">Clear</Link>}
+      <PageHeader title="Blacklist check">
+        Check whether a driver is blacklisted. Search by exact Driver ID, name or license number. For the full list of drivers, use the Driver vault.
+      </PageHeader>
+      {err && <div className="msg err" role="alert">{err}</div>}
+
+      <form className="mb-10 flex max-w-2xl items-center gap-2" role="search">
+        <div className="relative flex-1">
+          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+          <input name="q" defaultValue={q} placeholder="Driver ID, name or license number" aria-label="Driver ID, name or license number" className="!min-h-12 !pl-10 !text-base" autoFocus />
+        </div>
+        <button className="!min-h-12 !px-6">Check</button>
+        {q && <Link href="/check" className="btn ghost !min-h-12">Clear</Link>}
       </form>
-      <CheckResults q={q} rows={res.rows} error={res.error} />
-      {u.role === "SUPERVISOR" && q && res.rows.every((r) => r.status !== "BLACKLISTED") && !res.error && (
-        <p style={{ marginTop: "1rem" }}><Link href="/drivers/new" className="btn">Continue to add a new driver →</Link></p>
-      )}
+
+      <div className="max-w-3xl">
+        <CheckResults q={q} rows={res.rows} error={res.error} />
+      </div>
     </>
   );
 }
