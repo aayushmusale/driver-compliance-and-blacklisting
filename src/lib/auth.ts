@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { auth, currentUser as clerkCurrentUser } from "@clerk/nextjs/server";
 import { findLinkedUser, resolveClerkUser } from "./identity";
 
-export type Role = "SUPERVISOR" | "SENIOR_MANAGER" | "DGM" | "ADMIN";
+export type Role = "SUPERVISOR" | "SENIOR_MANAGER" | "DGM" | "ADMIN" | "SUPER_ADMIN";
 export type User = {
   id: number; name: string; role: Role;
   site_id: number | null; cluster_id: number | null; dashboard_access: number;
@@ -38,4 +38,4 @@ export async function requireUser(): Promise<User> {
 }
 
 export const roleLabel = (r: string) =>
-  r === "ADMIN" ? "Admin" : r === "DGM" ? "DGM" : r === "SENIOR_MANAGER" ? "Senior Manager" : "Site Supervisor";
+  r === "SUPER_ADMIN" ? "Super Admin" : r === "ADMIN" ? "Admin" : r === "DGM" ? "DGM" : r === "SENIOR_MANAGER" ? "Senior Manager" : "Site Supervisor";

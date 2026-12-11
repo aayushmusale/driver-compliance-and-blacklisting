@@ -13,6 +13,7 @@ export type Col = {
   options?: string[];            // fixed order for select filters (otherwise derived from the data)
   sortKey?: string;              // row field used for sorting (defaults to key)
   className?: string;            // extra classes for this column's header and cells (width, nowrap)
+  filterKey?: string;            // select filter over a row field that holds a LIST (e.g. every unit of a site): a row matches if any item is chosen
   hidden?: boolean;              // hidden until the user turns it on in "Columns" (filters on it still work)
 };
 export type Preset = { label: string; filters: Record<string, string> }; // select values may be "A|B" (any of)
@@ -54,7 +55,7 @@ export function DataTable({ columns, rows, presets = [], pageSize = 12, searchPl
 
   const options = useMemo(() => {
     const o: Record<string, string[]> = {};
-    for (const c of columns) if (c.filter === "select") o[c.key] = c.options ?? [...new Set(rows.map((r) => String(r[c.key])))].sort();
+    for (const c of columns) if (c.filter === "select") o[c.key] = c.options ?? [...new Set(rows.flatMap((r) => (c.filterKey ? (r[c.filterKey] as string[]) : [String(r[c.key])])))].sort();
     return o;
   }, [columns, rows]);
 
@@ -63,7 +64,7 @@ export function DataTable({ columns, rows, presets = [], pageSize = 12, searchPl
       for (const c of columns) {
         const val = f[c.key];
         if (!val) continue;
-        if (c.filter === "select") { if (!val.split("|").includes(String(r[c.key]))) return false; }
+        if (c.filter === "select") { const have = c.filterKey ? (r[c.filterKey] as string[]) : [String(r[c.key])]; if (!val.split("|").some((x) => have.includes(x))) return false; }
         else if (c.filter === "num") { if (!matchNum(Number(r[c.key]), val)) return false; }
         else if (!String(r[c.key]).toLowerCase().includes(val.toLowerCase())) return false;
       }

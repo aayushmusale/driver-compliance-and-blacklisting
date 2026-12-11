@@ -1,10 +1,10 @@
 import { prisma, Prisma, type Db } from "./prisma";
-import { isAdmin, isTop } from "./roles";
+import { CONCERN_COOLDOWN_DAYS, CONCERN_RANK, ESCALATION_HOURS, LEVEL_NAME, LEVEL_ROLE, isAdmin, isSuperAdmin, isTop } from "./roles";
 import { putFile, deleteFile } from "./storage";
 import { licenseStatus, daysLeft, LICENSE_LABEL, WARNING_DAYS, licenseNoError, normalizePhone, isValidPhone, PHONE_MSG } from "./status";
 import type { User } from "./auth";
 import { normalizeEmail } from "./identity";
-import { blacklistEmail } from "./emails";
+import { blacklistEmail, concernEscalationEmail } from "./emails";
 import { enqueueEmails, flushOutbox } from "./outbox";
 
 // All business rules live here (server-side). Same rules as the SQLite prototype, now on PostgreSQL via Prisma:
@@ -19,7 +19,7 @@ const dateOnly = (s: string) => new Date(s + "T00:00:00.000Z"); // @db.Date colu
 const isoDate = (d: Date | null | undefined) => (d ? d.toISOString().slice(0, 10) : null);
 
 export type DriverRow = {
-  id: number; driver_code: string; name: string; phone: string | null; location: string; blacklisted: number; created_by: number | null;
+  id: number; driver_code: string; name: string; phone: string | null; location: string; unit: string | null; blacklisted: number; created_by: number | null;
   birth_date: string | null; source: string;
   site_id: number | null; site_name: string | null; resp_site_id: number | null; resp_cluster_id: number | null;
   last_site_name: string | null; cluster_name: string | null; site_supervisors: string | null;
@@ -27,7 +27,7 @@ export type DriverRow = {
 };
 
 const DRIVER_SQL = Prisma.sql`
-SELECT d.id, d.driver_code, d.name, d.phone, d.location, d.blacklisted::int AS blacklisted, d.created_by,
+SELECT d.id, d.driver_code, d.name, d.phone, d.location, un.name AS unit, d.blacklisted::int AS blacklisted, d.created_by,
   to_char(d.birth_date,'YYYY-MM-DD') AS birth_date, d.source::text AS source,
   a.site_id AS site_id, s.name AS site_name,
   COALESCE(a.site_id, (SELECT site_id FROM assignments WHERE driver_id=d.id ORDER BY id DESC LIMIT 1)) AS resp_site_id,
@@ -40,7 +40,8 @@ LEFT JOIN assignments a ON a.driver_id=d.id AND a.active
 LEFT JOIN sites s ON s.id=a.site_id
 LEFT JOIN sites rs ON rs.id=COALESCE(a.site_id,(SELECT site_id FROM assignments WHERE driver_id=d.id ORDER BY id DESC LIMIT 1))
 LEFT JOIN clusters rc ON rc.id=rs.cluster_id
-LEFT JOIN licenses l ON l.driver_id=d.id`;
+LEFT JOIN licenses l ON l.driver_id=d.id
+LEFT JOIN units un ON un.id=d.unit_id`;
 
 const driverQuery = (tail: Prisma.Sql) => prisma.$queryRaw<DriverRow[]>(Prisma.sql`${DRIVER_SQL} ${tail}`);
 
@@ -56,7 +57,7 @@ export async function searchDrivers(q = ""): Promise<DriverRow[]> {
   const t = q.trim();
   if (!t) return driverQuery(Prisma.sql`ORDER BY d.driver_code`);
   const like = `%${t}%`;
-  return driverQuery(Prisma.sql`WHERE d.name ILIKE ${like} OR d.driver_code ILIKE ${like} OR d.phone ILIKE ${like} OR l.number ILIKE ${like} ORDER BY d.driver_code`);
+  return driverQuery(Prisma.sql`WHERE d.name ILIKE ${like} OR d.driver_code ILIKE ${like} OR d.phone ILIKE ${like} OR l.number ILIKE ${like} OR un.name ILIKE ${like} ORDER BY d.driver_code`);
 }
 
 // ---------- blacklist check (the only cross-site lookup a site supervisor has) ----------
@@ -247,6 +248,7 @@ export async function addToMySite(u: User, id: number) {
   if (d.site_id) deny(`Driver is currently active at ${d.site_name}. The supervisor there must mark them inactive first.`);
   await prisma.$transaction(async (tx) => {
     await tx.assignment.create({ data: { driverId: id, siteId: u.site_id!, active: true, fromDate: dateOnly(today()), addedBy: u.id } });
+    await tx.driver.update({ where: { id }, data: { unitId: null } }); // the old unit belongs to the old site; the Admin's next sheet sets the new one
     await audit(u.id, "DRIVER_JOINED_SITE", id, `Added to ${u.site_name}`, tx);
   });
 }
@@ -311,48 +313,67 @@ export async function latestRemark(id: number) {
 }
 
 // ---------- concerns ----------
+// A concern goes to the cluster's Senior Manager ONLY. If nobody acts within 48 hours it moves to the DGM (with a note that the Senior
+// Manager did not respond), then the Admin, then the Super Admin, who is told together with the VP by email (runConcernEscalation below).
+// A person sees and may act on a concern once it has reached their level (a Senior Manager: always, for their own cluster).
+const canActOnConcern = (u: User, c: { level: number; site: { clusterId: number | null } }) => {
+  const rank = CONCERN_RANK[u.role] ?? 0;
+  return rank > 0 && c.level >= rank && (u.role !== "SENIOR_MANAGER" || c.site.clusterId === u.cluster_id);
+};
+
+/**
+ * A concern about a driver that is still OPEN blocks a new one for 7 days from when it was raised. Once it is closed (resolved or
+ * dismissed) a new one may be raised at once. Returns the blocking concern, or null.
+ */
+export async function concernCooldown(driverId: number, now = new Date()) {
+  const c = await prisma.concern.findFirst({ where: { driverId, status: "OPEN", createdAt: { gt: new Date(now.getTime() - CONCERN_COOLDOWN_DAYS * 86_400_000) } }, orderBy: { id: "desc" } });
+  if (!c) return null;
+  const daysLeft = Math.max(1, Math.ceil((c.createdAt.getTime() + CONCERN_COOLDOWN_DAYS * 86_400_000 - now.getTime()) / 86_400_000));
+  const message = `A concern about this driver was already raised on ${c.createdAt.toLocaleDateString("en-IN", { dateStyle: "medium", timeZone: "Asia/Kolkata" })} and is still open with the ${LEVEL_NAME[c.level]}. No action has been taken yet. You can raise a concern again after ${daysLeft} more day${daysLeft === 1 ? "" : "s"}.`;
+  return { concernId: c.id, raisedAt: c.createdAt, daysLeft, level: c.level, message };
+}
+
 export async function raiseConcern(u: User, id: number, text: string) {
   const d = (await getDriver(id)) ?? deny("Driver not found.");
   if (!isOwnSiteDriver(u, d)) deny("You can raise a concern only about drivers at your own site.");
   if (!text.trim()) deny("Please describe the concern.");
+  const hold = await concernCooldown(id);
+  if (hold) deny(hold.message);
   const site = await prisma.site.findUnique({ where: { id: u.site_id! } });
-  const sm = site?.clusterId ? await prisma.user.findFirst({ where: { role: "SENIOR_MANAGER", clusterId: site.clusterId }, orderBy: { id: "asc" } }) : null;
-  // the cluster's Senior Manager gets it; if the cluster has none, it falls back to the DGM
-  const target = sm ?? (await prisma.user.findFirst({ where: { role: "DGM" }, orderBy: { id: "asc" } }));
+  const sms = site?.clusterId ? await prisma.user.findMany({ where: { role: "SENIOR_MANAGER", clusterId: site.clusterId }, orderBy: { id: "asc" } }) : [];
+  // the cluster's Senior Manager gets it, and only them; a cluster with none starts at the DGM
+  const targets = sms.length ? sms : await prisma.user.findMany({ where: { role: "DGM" }, orderBy: { id: "asc" } }); // seen in their Concerns box, with the count on the sidebar (no entry in Notifications)
   await prisma.$transaction(async (tx) => {
-    const c = await tx.concern.create({ data: { driverId: id, siteId: u.site_id!, raisedBy: u.id, routedTo: target?.id ?? null, text: text.trim() } });
-    if (target) await notify(target.id, "CONCERN", `New concern from ${u.name} about ${d.name}${sm ? "" : " (no Senior Manager assigned to this cluster)"}: "${text.trim().slice(0, 80)}"`, id, `concern:${c.id}`, tx);
+    const c = await tx.concern.create({ data: { driverId: id, siteId: u.site_id!, raisedBy: u.id, routedTo: targets[0]?.id ?? null, text: text.trim(), level: sms.length ? 1 : 2 } });
+    if (!sms.length) await tx.concernEscalation.create({ data: { concernId: c.id, level: 2, at: c.createdAt, note: "No Senior Manager is assigned to this cluster, so it went straight to the DGM." } });
     await audit(u.id, "CONCERN_RAISED", id, text.trim(), tx);
   });
 }
 
-/** Open concerns the user may act on. Drives the number on the sidebar "Concerns" item (DGM sees all clusters). */
+/** Open concerns the user may act on. Drives the number on the sidebar "Concerns" item. */
 export async function openConcernCount(u: User): Promise<number> {
-  if (isTop(u)) return prisma.concern.count({ where: { status: "OPEN" } });
-  if (u.role === "SENIOR_MANAGER") return prisma.concern.count({ where: { status: "OPEN", site: { clusterId: u.cluster_id ?? -1 } } });
-  return 0;
+  const rank = CONCERN_RANK[u.role] ?? 0;
+  if (!rank) return 0;
+  return prisma.concern.count({ where: { status: "OPEN", level: { gte: rank }, ...(u.role === "SENIOR_MANAGER" ? { site: { clusterId: u.cluster_id ?? -1 } } : {}) } });
 }
 
 export async function resolveConcern(u: User, cid: number, status: "RESOLVED" | "DISMISSED", note: string) {
   const c = await prisma.concern.findUnique({ where: { id: cid }, include: { site: true } });
   if (!c) deny("Concern not found.");
-  if (!(isTop(u) || (u.role === "SENIOR_MANAGER" && c!.site.clusterId === u.cluster_id))) deny("This concern is not routed to you.");
+  if (!canActOnConcern(u, c!)) deny("This concern is not routed to you.");
   if (status !== "RESOLVED" && status !== "DISMISSED") deny("Invalid status.");
   if (!note.trim()) deny("Add a resolution note.");
   await prisma.$transaction(async (tx) => {
+    // lock and re-check: two people (or the escalation job) acting at once must not both win
+    await tx.$queryRaw`SELECT id FROM concerns WHERE id=${cid} FOR UPDATE`;
+    const cur = await tx.concern.findUniqueOrThrow({ where: { id: cid }, select: { status: true } });
+    if (cur.status !== "OPEN") deny("This concern is already closed.");
     await tx.concern.update({ where: { id: cid }, data: { status, resolution: note.trim(), resolvedBy: u.id, resolvedAt: new Date() } });
-    await clearConcernNotifications(c!.driverId, cid, tx);
     await notify(c!.raisedBy, "CONCERN_UPDATE", `Your concern about driver #${c!.driverId} was ${status.toLowerCase()}: ${note.trim()}`, c!.driverId, `concern-res:${cid}`, tx);
     await audit(u.id, "CONCERN_" + status, c!.driverId, note.trim(), tx);
   });
 }
 
-/** Removes the "new concern" notifications of a driver once nothing about them is open any more. */
-async function clearConcernNotifications(driverId: number, cid: number | undefined, db: Db) {
-  if (cid) await db.notification.deleteMany({ where: { kind: "CONCERN", dedupeKey: `concern:${cid}` } });
-  const stillOpen = await db.concern.count({ where: { driverId, status: "OPEN" } });
-  if (!stillOpen) await db.notification.deleteMany({ where: { kind: "CONCERN", driverId } });
-}
 
 /** Resolves every open concern about a driver (used when a Senior Manager / DGM blacklists or unblocks them). */
 async function closeConcernsForDriver(u: User, driverId: number, note: string, db: Db) {
@@ -362,26 +383,73 @@ async function closeConcernsForDriver(u: User, driverId: number, note: string, d
     await notify(c.raisedBy, "CONCERN_UPDATE", `Your concern about driver #${driverId} was resolved. ${note}`, driverId, `concern-res:${c.id}`, db);
     await audit(u.id, "CONCERN_RESOLVED", driverId, note, db);
   }
-  await clearConcernNotifications(driverId, undefined, db);
 }
+
+/**
+ * Idempotent. Moves every open concern that has waited `hours` (48) at its level up one level: Senior Manager -> DGM -> Admin -> Super Admin.
+ * The new level is told with a note that the level below did not act; the Super Admin is told, and the VP is emailed (queued in the same
+ * transaction), with the list of every authority that did not act. A late run catches up: each step is dated from when the concern
+ * reached the level, not from when this ran. Returns how many steps were taken.
+ */
+export async function runConcernEscalation(hours = ESCALATION_HOURS, now = new Date()): Promise<number> {
+  const ms = hours * 3_600_000;
+  const due = await prisma.concern.findMany({ where: { status: "OPEN", level: { lt: 4 }, levelSince: { lte: new Date(now.getTime() - ms) } }, select: { id: true } });
+  let steps = 0;
+  for (const { id } of due) {
+    for (;;) {
+      const moved = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT id FROM concerns WHERE id=${id} FOR UPDATE`;
+        const c = await tx.concern.findUnique({ where: { id }, include: { site: { include: { cluster: true } }, driver: { include: { unit: true } }, raiser: true, escalations: { orderBy: { id: "asc" } } } });
+        if (!c || c.status !== "OPEN" || c.level >= 4 || c.levelSince.getTime() + ms > now.getTime()) return false;
+        const from = c.level, to = from + 1, at = new Date(c.levelSince.getTime() + ms);
+        const holders = await tx.user.findMany({ where: { role: LEVEL_ROLE[from], ...(from === 1 ? { clusterId: c.site.clusterId ?? -1 } : {}) }, select: { name: true } });
+        const note = `${LEVEL_NAME[from]}${holders.length ? ` (${holders.map((h) => h.name).join(", ")})` : ""} did not respond or act within ${hours} hours of receiving it.`;
+        await tx.concern.update({ where: { id }, data: { level: to, levelSince: at } });
+        await tx.concernEscalation.create({ data: { concernId: id, level: to, at, note } });
+        const history = [...c.escalations.map((e) => e.note).filter((n) => !n.startsWith("No Senior Manager")), note];
+        let mailed = "";
+        if (to === 4) {
+          const vp = process.env.ESCALATION_VP_EMAIL?.trim();
+          if (vp) {
+            const m = concernEscalationEmail({ driverName: c.driver.name, driverCode: c.driver.driverCode, siteName: c.site.name, clusterName: c.site.cluster?.name ?? null, raisedBy: c.raiser.name, raisedAt: c.createdAt, concern: c.text, history });
+            await enqueueEmails(tx, [{ to: vp, toName: process.env.ESCALATION_VP_NAME?.trim() || "ETS VP", ...m, kind: "CONCERN_ESCALATION", dedupeKey: `concern-vp:${id}`, driverId: c.driverId }]);
+            mailed = "; email to the VP queued";
+          } else mailed = "; NO VP email address is configured (ESCALATION_VP_EMAIL), so no email was sent";
+        }
+        await audit(null, "CONCERN_ESCALATED", c.driverId, `Concern ${id} moved to ${LEVEL_NAME[to]}: ${note}${mailed}`, tx);
+        return true;
+      });
+      if (!moved) break;
+      steps++;
+    }
+  }
+  return steps;
+}
+
+export type ConcernEscalationRow = { concern_id: number; level: number; at: Date; note: string };
+/** The escalation history of the given concerns (what the Concerns page shows under each one). */
+export const concernEscalations = (ids: number[]) =>
+  ids.length ? prisma.concernEscalation.findMany({ where: { concernId: { in: ids } }, orderBy: { id: "asc" } }).then((r) => r.map((e) => ({ concern_id: e.concernId, level: e.level, at: e.at, note: e.note }))) : Promise.resolve([] as ConcernEscalationRow[]);
 
 export type ConcernRow = {
   id: number; driver_id: number; site_id: number; raised_by: number; routed_to: number | null; text: string; status: string;
   resolution: string | null; resolved_by: number | null; created_at: Date; resolved_at: Date | null;
-  driver_name: string; driver_code: string; site_name: string; raised_name: string;
+  driver_name: string; driver_code: string; driver_unit: string | null; site_name: string; raised_name: string; level: number; level_since: Date;
 };
 export function listConcerns(u: User) {
   const base = Prisma.sql`SELECT c.id, c.driver_id, c.site_id, c.raised_by, c.routed_to, c.text, c.status::text AS status, c.resolution, c.resolved_by,
-      c.created_at, c.resolved_at, d.name AS driver_name, d.driver_code, s.name AS site_name, r.name AS raised_name
-    FROM concerns c JOIN drivers d ON d.id=c.driver_id JOIN sites s ON s.id=c.site_id JOIN users r ON r.id=c.raised_by`;
+      c.created_at, c.resolved_at, c.level, c.level_since, d.name AS driver_name, d.driver_code, un.name AS driver_unit, s.name AS site_name, r.name AS raised_name
+    FROM concerns c JOIN drivers d ON d.id=c.driver_id LEFT JOIN units un ON un.id=d.unit_id JOIN sites s ON s.id=c.site_id JOIN users r ON r.id=c.raised_by`;
   const order = Prisma.sql`ORDER BY (c.status='OPEN') DESC, c.id DESC`;
-  if (isTop(u)) return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} ${order}`);
+  const rank = CONCERN_RANK[u.role] ?? 0;
+  // a concern is visible once it has reached the person's level (a Senior Manager sees their cluster's from the start)
   if (u.role === "SENIOR_MANAGER") return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} WHERE s.cluster_id=${u.cluster_id ?? -1} ${order}`);
+  if (rank) return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} WHERE c.level>=${rank} ${order}`);
   return prisma.$queryRaw<ConcernRow[]>(Prisma.sql`${base} WHERE c.site_id=${u.site_id ?? -1} ORDER BY c.id DESC`);
 }
 
 // ---------- notifications & daily expiry check ----------
-type Kind = "EXPIRED" | "EXPIRING" | "BLACKLIST" | "UNBLOCK" | "CONCERN" | "CONCERN_UPDATE" | "INCOMPLETE_PROFILE";
+type Kind = "EXPIRED" | "EXPIRING" | "BLACKLIST" | "UNBLOCK" | "CONCERN" | "CONCERN_UPDATE" | "INCOMPLETE_PROFILE" | "SHEET_IMPORT";
 
 /** Idempotent: the unique dedupe key means the same alert is never created twice. Returns how many were created (0 or 1). */
 export async function notify(userId: number, kind: Kind, message: string, driverId: number | null, key: string, db: Db = prisma): Promise<number> {
@@ -446,8 +514,9 @@ export async function runScheduledChecks(minMs = 10 * 60 * 1000): Promise<number
   if (Date.now() - (g.__lastChecks ?? 0) < minMs) return 0;
   g.__lastChecks = Date.now();
   try {
+    const escalated = await runConcernEscalation(); // first, so the VP email it queues is sent in the flush below
     await flushOutbox().catch(() => undefined); // also retries emails that could not be sent earlier
-    return (await runExpiryCheck()) + (await runProfileCheck());
+    return escalated + (await runExpiryCheck()) + (await runProfileCheck());
   }
   catch (e) { g.__lastChecks = 0; throw e; } // a failed run must not delay the next attempt
 }
@@ -474,8 +543,11 @@ export async function overview(u: User) {
   const everyone = await driverQuery(Prisma.sql`ORDER BY d.driver_code`);
   const all = everyone.filter((d) => d.site_id != null && sites.includes(d.site_id));
   const blacklistedPool = everyone.filter((d) => d.blacklisted);
-  const siteList = (await prisma.$queryRaw<{ id: number; name: string; cluster: string }[]>(Prisma.sql`
-    SELECT s.id, s.name, c.name AS cluster FROM sites s JOIN clusters c ON c.id=s.cluster_id ORDER BY s.id`)).filter((s) => sites.includes(s.id));
+  const siteList = (await prisma.$queryRaw<{ id: number; name: string; cluster: string; unit: string; units_all: string[] }[]>(Prisma.sql`
+    SELECT s.id, s.name, COALESCE(c.name, 'No cluster yet') AS cluster,
+      COALESCE((SELECT string_agg(un.name, ', ' ORDER BY un.name) FROM units un WHERE un.site_id=s.id), '—') AS unit,
+      COALESCE((SELECT array_agg(un.name ORDER BY un.name) FROM units un WHERE un.site_id=s.id), '{}') AS units_all
+    FROM sites s LEFT JOIN clusters c ON c.id=s.cluster_id ORDER BY s.id`)).filter((s) => sites.includes(s.id));
   const openBySite = new Map((await prisma.concern.groupBy({ by: ["siteId"], where: { status: "OPEN" }, _count: { _all: true } })).map((g) => [g.siteId, g._count._all]));
   const siteRows = siteList.map((s) => {
     const ds = all.filter((d) => d.site_id === s.id);
@@ -503,8 +575,8 @@ export async function adminData() {
     prisma.$queryRaw<{ id: number; name: string; manager: string | null }[]>(Prisma.sql`
       SELECT c.id, c.name, (SELECT name FROM users WHERE role='SENIOR_MANAGER' AND cluster_id=c.id ORDER BY id LIMIT 1) AS manager FROM clusters c ORDER BY c.id`),
     prisma.$queryRaw<{ id: number; name: string; cluster_id: number; cluster_name: string; supervisor: string | null }[]>(Prisma.sql`
-      SELECT s.id, s.name, s.cluster_id, c.name AS cluster_name, (SELECT name FROM users WHERE role='SUPERVISOR' AND site_id=s.id ORDER BY id LIMIT 1) AS supervisor
-      FROM sites s JOIN clusters c ON c.id=s.cluster_id ORDER BY s.id`),
+      SELECT s.id, s.name, s.cluster_id, COALESCE(c.name, 'No cluster yet') AS cluster_name, (SELECT name FROM users WHERE role='SUPERVISOR' AND site_id=s.id ORDER BY id LIMIT 1) AS supervisor
+      FROM sites s LEFT JOIN clusters c ON c.id=s.cluster_id ORDER BY s.id`),
     prisma.$queryRaw<(User & { site_name: string | null; cluster_name: string | null })[]>(Prisma.sql`
       SELECT u.id, u.name, u.role::text AS role, u.site_id, u.cluster_id, u.dashboard_access::int AS dashboard_access, s.name AS site_name, c.name AS cluster_name
       FROM users u LEFT JOIN sites s ON s.id=u.site_id LEFT JOIN clusters c ON c.id=u.cluster_id ORDER BY u.id`),
@@ -529,10 +601,14 @@ export async function setDashboardAccess(u: User, userId: number, on: boolean) {
 }
 
 export type AuditRow = { id: number; at: Date; user_id: number | null; action: string; driver_id: number | null; detail: string | null; user_name: string | null; driver_name: string | null };
+// Every action is written to `audit`, with no exception: the Super Admin's own actions are logged like anyone else's, so the
+// company always has a complete record. What differs is who may READ the Super Admin's rows: the Admin's audit trail hides them
+// (the Operations Head's oversight is not itself overseen by the Admin); the Super Admin's own view shows everything, unfiltered.
 export async function auditLog(u: User): Promise<AuditRow[]> {
   if (!isAdmin(u)) deny("The audit trail is available to the Admin only.");
+  const hideSuperAdmin = !isSuperAdmin(u) ? Prisma.sql`WHERE u.role IS DISTINCT FROM 'SUPER_ADMIN'` : Prisma.empty;
   return prisma.$queryRaw<AuditRow[]>(Prisma.sql`SELECT a.id, a.at, a.user_id, a.action, a.driver_id, a.detail, u.name AS user_name, d.name AS driver_name
-    FROM audit a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN drivers d ON d.id=a.driver_id ORDER BY a.id DESC LIMIT 200`);
+    FROM audit a LEFT JOIN users u ON u.id=a.user_id LEFT JOIN drivers d ON d.id=a.driver_id ${hideSuperAdmin} ORDER BY a.id DESC LIMIT 200`);
 }
 
 // ---------- filterable table rows (plain, serialisable objects for the client DataTable) ----------
@@ -546,7 +622,7 @@ export function driverRows(u: User, ds: DriverRow[]) {
     const days = daysLeft(d.lic_expiry);
     return {
       id: d.id, code: d.driver_code, name: d.name, phone: d.phone ?? "",
-      site: d.last_site_name ?? "—", site_id: d.resp_site_id,
+      site: d.last_site_name ?? "—", unit: d.unit ?? "—", site_id: d.resp_site_id,
       // a supervisor sees every site's drivers but opens only their own site's page
       site_link: d.resp_site_id != null && d.resp_cluster_id != null && canViewSite(u, { id: d.resp_site_id, cluster_id: d.resp_cluster_id }), active: d.site_id ? "Active" : "Inactive", cluster: d.cluster_name ?? "—",
       license_status: LICENSE_LABEL[st], expiry: d.lic_expiry ?? "—", expiry_raw: d.lic_expiry, verified: d.lic_verified ?? 0,
@@ -568,10 +644,10 @@ export async function driversInSites(siteIds: number[]): Promise<DriverRow[]> {
 export async function getSite(id: number) {
   if (!Number.isInteger(id)) return undefined;
   const r = await prisma.$queryRaw<{ id: number; name: string; cluster_id: number; cluster_name: string; supervisor: string | null; manager: string | null }[]>(Prisma.sql`
-    SELECT s.id, s.name, s.cluster_id, c.name AS cluster_name,
+    SELECT s.id, s.name, s.cluster_id, COALESCE(c.name, 'No cluster yet') AS cluster_name,
       (SELECT name FROM users WHERE role='SUPERVISOR' AND site_id=s.id ORDER BY id LIMIT 1) AS supervisor,
       (SELECT name FROM users WHERE role='SENIOR_MANAGER' AND cluster_id=s.cluster_id ORDER BY id LIMIT 1) AS manager
-    FROM sites s JOIN clusters c ON c.id=s.cluster_id WHERE s.id=${id}`);
+    FROM sites s LEFT JOIN clusters c ON c.id=s.cluster_id WHERE s.id=${id}`);
   return r[0];
 }
 export const canViewSite = (u: User, site: { id: number; cluster_id: number }) =>
@@ -642,7 +718,7 @@ export async function unlinkedUsers(u: User) {
   return prisma.$queryRaw<{ id: number; name: string; role: string; phone: string | null; site_name: string | null; cluster_name: string | null }[]>(Prisma.sql`
     SELECT u.id, u.name, u.role::text AS role, u.phone, s.name AS site_name, c.name AS cluster_name
     FROM users u LEFT JOIN sites s ON s.id=u.site_id LEFT JOIN clusters c ON c.id=u.cluster_id
-    WHERE u.external_auth_id IS NULL AND u.role <> 'ADMIN' ORDER BY u.name`);
+    WHERE u.external_auth_id IS NULL AND u.role NOT IN ('ADMIN','SUPER_ADMIN') ORDER BY u.name`);
 }
 
 /**
@@ -661,7 +737,7 @@ export async function approveAccessRequest(u: User, requestId: number, o: { link
       let userId: number, label: string;
       if (o.linkUserId) {
         const t = (await tx.user.findUnique({ where: { id: o.linkUserId } })) ?? deny("That person no longer exists.");
-        if (t.role === "ADMIN") deny("An Admin account cannot be linked from a request.");
+        if (t.role === "ADMIN" || t.role === "SUPER_ADMIN") deny("An Admin account cannot be linked from a request.");
         if (t.externalAuthId) deny(`${t.name} already has a login linked.`);
         if (t.email && t.email !== req.email) deny(`${t.name} already has a different email on record (${t.email}).`);
         await tx.user.update({ where: { id: t.id }, data: { email: req.email, externalAuthId: req.clerkId, ...(t.phone ? {} : { phone: req.phone }) } });

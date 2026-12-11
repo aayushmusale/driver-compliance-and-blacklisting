@@ -65,7 +65,7 @@ describe("ADMIN role", () => {
   it("can blacklist any driver, resolve concerns and change cluster mapping and dashboard access", async () => {
     const id = await addDriver(w, w.supA, form());
     await svc.raiseConcern(w.supA, id, "A concern");
-    expect(await svc.openConcernCount(w.admin)).toBe(1);
+    expect(await svc.openConcernCount(w.admin)).toBe(0);   // the Admin only gets a concern after the Senior Manager and the DGM did not act
     await svc.blacklist(w.admin, id, "Unsafe driving");
     expect((await svc.getDriver(id))!.blacklisted).toBe(1);
     await svc.moveSite(w.admin, w.sites.sC.id, w.clusters.c1.id);

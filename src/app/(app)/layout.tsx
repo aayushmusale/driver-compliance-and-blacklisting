@@ -1,7 +1,7 @@
 import { LogOut, ShieldCheck } from "lucide-react";
 import { SignOutButton, UserButton } from "@clerk/nextjs";
 import { requireUser, roleLabel } from "@/lib/auth";
-import { isAdmin, isTop } from "@/lib/roles";
+import { isAdmin } from "@/lib/roles";
 import { openConcernCount, pendingAccessCount, runScheduledChecks, unreadCount } from "@/lib/service";
 import { MobileMenu, Nav, type NavItem } from "@/components/nav";
 
@@ -28,8 +28,8 @@ export default async function AppLayout({ children }: { children: React.ReactNod
     { href: "/dashboard", label: "Dashboard", icon: "dashboard" },
     { href: "/drivers", label: "Driver vault", icon: "drivers" },
     ...(u.role === "SUPERVISOR" ? [{ href: "/check", label: "Blacklist check", icon: "check" } as NavItem] : []),
-    // DGM gets no concern notifications; the open-concern count on this item replaces them
-    { href: "/concerns", label: "Concerns", icon: "concerns", badge: isTop(u) ? await openConcernCount(u) : 0 },
+    // concerns are NOT in Notifications: they appear here, in the Concerns box, with the count of open ones that have reached this person
+    { href: "/concerns", label: "Concerns", icon: "concerns", badge: await openConcernCount(u) },
     { href: "/notifications", label: "Notifications", icon: "notifications", badge: unread },
     ...(isAdmin(u) ? [{ href: "/audit", label: "Audit trail", icon: "audit" } as NavItem] : []),
     ...(isAdmin(u) ? [{ href: "/admin", label: "Admin", icon: "admin", badge: await pendingAccessCount(u) } as NavItem] : []),

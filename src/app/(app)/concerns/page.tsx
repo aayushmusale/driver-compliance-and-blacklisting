@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { Inbox } from "lucide-react";
 import { requireUser } from "@/lib/auth";
-import { listConcerns } from "@/lib/service";
+import { concernEscalations, listConcerns } from "@/lib/service";
+import { CONCERN_RANK, ESCALATION_HOURS, LEVEL_NAME } from "@/lib/roles";
 import { resolveConcernAction } from "@/app/actions";
 import { Flash, PageHeader } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
@@ -11,6 +12,8 @@ export default async function Concerns({ searchParams }: { searchParams: Promise
   const u = await requireUser();
   const { ok, err, status = "", site = "" } = await searchParams;
   const all = await listConcerns(u);
+  const history = new Map<number, Awaited<ReturnType<typeof concernEscalations>>>();
+  for (const e of await concernEscalations(all.map((c) => c.id))) history.set(e.concern_id, [...(history.get(e.concern_id) ?? []), e]);
   const rows = all.filter((c) => (!status || c.status === status) && (!site || c.site_name === site));
   const sites = [...new Set(all.map((c) => c.site_name))];
   const reviewer = u.role !== "SUPERVISOR";
@@ -22,7 +25,7 @@ export default async function Concerns({ searchParams }: { searchParams: Promise
   return (
     <>
       <PageHeader title={reviewer ? "Concerns inbox" : "Concerns I raised"}>
-        {reviewer ? "Concerns raised by site supervisors, routed to the Senior Manager of the cluster." : "Concerns you raised about drivers at your site, and how they were handled."}
+        {reviewer ? "Concerns raised by site supervisors (one open concern per driver; a supervisor can raise another about the same driver after 7 days). A concern goes to the cluster's Senior Manager first; if nobody acts within 48 hours it moves to the DGM, then the Admin, then the Super Admin." : "Concerns you raised about drivers at your site, and how they were handled."}
       </PageHeader>
       <Flash ok={ok} err={err} />
 
@@ -50,11 +53,21 @@ export default async function Concerns({ searchParams }: { searchParams: Promise
               <div className="flex flex-wrap items-baseline gap-x-4 gap-y-1">
                 <Badge variant={c.status === "OPEN" ? "warning" : "neutral"}>{c.status}</Badge>
                 <Link href={`/drivers/${c.driver_id}`} className="font-display text-lg font-semibold text-foreground no-underline hover:text-primary hover:underline">{c.driver_name}</Link>
-                <span className="text-sm text-muted-foreground">{c.site_name} · raised by {c.raised_name} · {new Date(c.created_at).toLocaleString()}</span>
+                <span className="text-sm text-muted-foreground">{c.site_name}{c.driver_unit ? ` · ${c.driver_unit}` : ""} · raised by {c.raised_name} · {new Date(c.created_at).toLocaleString()}</span>
               </div>
               <p className="mt-2 max-w-[70ch]">{c.text}</p>
+              {c.status === "OPEN" && (() => {
+                const left = Math.ceil((new Date(c.level_since).getTime() + ESCALATION_HOURS * 3_600_000 - Date.now()) / 3_600_000);
+                return (
+                  <p className="mt-2 text-sm text-muted-foreground">
+                    With the <b className="font-semibold text-foreground">{LEVEL_NAME[c.level]}</b> since {new Date(c.level_since).toLocaleString()}.{" "}
+                    {c.level < 4 ? (left > 0 ? `Moves up to the ${LEVEL_NAME[c.level + 1]} in ${left} h if nobody acts.` : `Moving up to the ${LEVEL_NAME[c.level + 1]} shortly.`) : "No further level: the VP has been emailed."}
+                  </p>
+                );
+              })()}
+              {(history.get(c.id) ?? []).map((e) => <p key={e.at.toString() + e.level} className="mt-1 max-w-[70ch] text-sm font-medium text-amber-800">⚠ {new Date(e.at).toLocaleString()}: {e.note}</p>)}
               {c.resolution && <p className="mut mt-2 max-w-[70ch]"><b className="font-semibold text-foreground">Resolution:</b> {c.resolution}</p>}
-              {reviewer && c.status === "OPEN" && (
+              {reviewer && c.status === "OPEN" && c.level >= (CONCERN_RANK[u.role] ?? 9) && (
                 <form className="f mt-5 max-w-xl" action={resolveConcernAction}>
                   <input type="hidden" name="cid" value={c.id} />
                   <textarea name="note" required placeholder="Resolution note, for example: blacklisted after review, or no action needed" aria-label="Resolution note" />

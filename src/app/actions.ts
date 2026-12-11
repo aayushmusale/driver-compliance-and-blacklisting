@@ -7,6 +7,7 @@ import { requireUser } from "@/lib/auth";
 import { flushOutbox, retryFailedEmails } from "@/lib/outbox";
 import { isAdmin } from "@/lib/roles";
 import { importStaffSheet, planStaffSheet, type PlanItem } from "@/lib/staff-import";
+import { addSiteMapping, detectSheet, importSfmSheet, planSfmSheet, removeSiteMapping, type SfmView } from "@/lib/sfm-import";
 import * as svc from "@/lib/service";
 
 const s = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -110,44 +111,66 @@ export async function rejectAccessAction(f: FormData) {
   await run("/admin", () => svc.rejectAccessRequest(u, n(f, "rid"), s(f, "note")), "Request rejected.");
 }
 
-/** What the staff-sheet screen shows after "Check file" or "Import". Plain data only. */
+/** What the sheet-upload screen shows after "Check file" or "Import". Plain data only. */
 export type StaffUploadView = {
   fileError?: string; errors: { row: number; message: string }[]; items: PlanItem[];
   imported?: { created: number; updated: number; granted: number };
 };
-const staffFail = (fileError: string): StaffUploadView => ({ fileError, errors: [], items: [] });
+export type SheetView = { layout: "staff"; staff: StaffUploadView } | { layout: "sfm"; sfm: SfmView } | { layout: "none"; fileError: string };
+const sheetFail = (fileError: string): SheetView => ({ layout: "none", fileError });
 
-async function staffFile(f: FormData) {
+async function sheetFile(f: FormData) {
   const x = f.get("file");
   if (!(x instanceof File) || x.size === 0) return null;
   if (!x.name.toLowerCase().endsWith(".xlsx")) return { name: x.name, buf: null as Buffer | null };
   return { name: x.name, buf: Buffer.from(await x.arrayBuffer()) };
 }
 
-export async function previewStaffAction(f: FormData): Promise<StaffUploadView> {
+/** One upload for everything: the raw SFM employee workbook (drivers, units, supervisors) or the staff template (people with emails). */
+export async function previewSheetAction(f: FormData): Promise<SheetView> {
   const u = await requireUser();
-  if (!isAdmin(u)) return staffFail("Only the Admin can upload staff sheets.");
-  const file = await staffFile(f);
-  if (!file) return staffFail("Choose an Excel (.xlsx) file first.");
-  if (!file.buf) return staffFail("Only .xlsx files are accepted. Download the template and use that.");
+  if (!isAdmin(u)) return sheetFail("Only the Admin can upload sheets.");
+  const file = await sheetFile(f);
+  if (!file) return sheetFail("Choose an Excel (.xlsx) file first.");
+  if (!file.buf) return sheetFail("Only .xlsx files are accepted.");
+  const kind = await detectSheet(file.buf);
+  if ("fileError" in kind) return sheetFail(kind.fileError);
+  if (kind.layout === "sfm") return { layout: "sfm", sfm: await planSfmSheet(file.buf) };
   const plan = await planStaffSheet(file.buf);
-  return { fileError: plan.fileError, errors: plan.errors, items: plan.items };
+  return { layout: "staff", staff: { fileError: plan.fileError, errors: plan.errors, items: plan.items } };
 }
 
-export async function importStaffAction(f: FormData): Promise<StaffUploadView> {
+export async function importSheetAction(f: FormData): Promise<SheetView> {
   const u = await requireUser();
-  const file = await staffFile(f);
-  if (!file) return staffFail("Choose an Excel (.xlsx) file first.");
-  if (!file.buf) return staffFail("Only .xlsx files are accepted. Download the template and use that.");
+  const file = await sheetFile(f);
+  if (!file) return sheetFail("Choose an Excel (.xlsx) file first.");
+  if (!file.buf) return sheetFail("Only .xlsx files are accepted.");
   try {
+    const kind = await detectSheet(file.buf);
+    if ("fileError" in kind) return sheetFail(kind.fileError);
+    if (kind.layout === "sfm") {
+      const sfm = await importSfmSheet(u, file.buf, file.name, f.get("confirm") === "yes",
+        Object.fromEntries([...f.entries()].filter(([k, v]) => k.startsWith("manager:") && Number(v) > 0).map(([k, v]) => [k.slice(8), Number(v)])));
+      revalidatePath("/", "layout");
+      return { layout: "sfm", sfm };
+    }
     const r = await importStaffSheet(u, file.buf, file.name);
     revalidatePath("/", "layout");
     const ok = !r.plan.fileError && r.plan.errors.length === 0;
-    return { fileError: r.plan.fileError, errors: r.plan.errors, items: r.plan.items, imported: ok ? { created: r.created, updated: r.updated, granted: r.granted } : undefined };
+    return { layout: "staff", staff: { fileError: r.plan.fileError, errors: r.plan.errors, items: r.plan.items, imported: ok ? { created: r.created, updated: r.updated, granted: r.granted } : undefined } };
   } catch (e: any) {
-    if (e instanceof svc.Denied) return staffFail(e.message);
+    if (e instanceof svc.Denied) return sheetFail(e.message);
     throw e;
   }
+}
+
+export async function addSiteMappingAction(f: FormData) {
+  const u = await requireUser();
+  await run("/admin", () => addSiteMapping(u, { customer: s(f, "customer"), unit: s(f, "unit"), siteId: n(f, "site") }), "Sheet mapping added.");
+}
+export async function removeSiteMappingAction(f: FormData) {
+  const u = await requireUser();
+  await run("/admin", () => removeSiteMapping(u, n(f, "id")), "Sheet mapping removed.");
 }
 
 export async function sendEmailsNowAction() {

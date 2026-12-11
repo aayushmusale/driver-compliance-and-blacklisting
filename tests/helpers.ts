@@ -47,6 +47,12 @@ export async function world() {
 }
 export type World = Awaited<ReturnType<typeof world>>;
 
+/** The Super Admin (not part of world(), so the other tests' user counts stay as they are). */
+export async function addSuperAdmin() {
+  const row = await prisma.user.create({ data: { name: "Super Admin", role: "SUPER_ADMIN" } });
+  return { row, user: asUser(row) };
+}
+
 export const photo = () => ({ name: "license.jpg", buf: Buffer.from("fake-image-bytes") });
 
 /** Valid add-driver form data. Override any field. */

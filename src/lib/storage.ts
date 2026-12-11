@@ -2,9 +2,9 @@ import fs from "fs/promises";
 import path from "path";
 import crypto from "crypto";
 
-// Document storage behind one small interface. Today: a private local folder (never served as static files;
-// every download goes through /api/files with a permission check). Phase 4 swaps these two functions for a
-// private S3 bucket + short-lived signed URLs, without touching the callers.
+// Document storage behind one small interface: a private local folder (never served as static files; every
+// download goes through /api/files with a permission check). This stays local storage: moving it to a cloud
+// bucket is out of scope (bulk license data comes in via sheet import, verified before upload).
 const DIR = path.join(process.env.DRIVER_DATA_DIR || path.join(process.cwd(), "data"), "uploads");
 
 /** Stores the file and returns its storage key (saved in license_documents.s3_key). */

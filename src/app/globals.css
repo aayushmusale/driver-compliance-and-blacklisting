@@ -137,6 +137,7 @@
   .msg { @apply mb-6 flex items-start gap-2.5 rounded-lg px-4 py-3 text-sm font-medium; }
   .msg.ok { background: hsl(var(--success-soft)); color: hsl(var(--success)); }
   .msg.err { background: hsl(0 86% 96%); color: hsl(0 70% 32%); }
+  .msg.warn { background: hsl(38 95% 94%); color: hsl(32 80% 26%); }
 
   /* ---------- small visual parts ---------- */
   .bar { @apply flex h-1.5 min-w-[120px] overflow-hidden rounded-full; background: hsl(var(--border)); }

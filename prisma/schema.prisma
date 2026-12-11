@@ -16,6 +16,7 @@ enum Role {
   SENIOR_MANAGER
   DGM
   ADMIN
+  SUPER_ADMIN
 }
 
 enum AccessStatus {
@@ -53,6 +54,8 @@ enum NotificationKind {
   CONCERN
   CONCERN_UPDATE
   INCOMPLETE_PROFILE
+  CONCERN_ESCALATED     // a concern nobody acted on for 48 hours moved up to this person
+  SHEET_IMPORT          // a sheet import added or changed drivers (sent to the DGM and the Senior Managers concerned)
 }
 
 model Cluster {
@@ -67,13 +70,42 @@ model Cluster {
 model Site {
   id          Int          @id @default(autoincrement())
   name        String       @unique
+  code        String?      @unique                     // prefix of this site's Driver IDs, e.g. BAKR for BAKR-0001
   clusterId   Int?         @map("cluster_id")
   cluster     Cluster?     @relation(fields: [clusterId], references: [id])
   users       User[]
   assignments Assignment[]
   concerns    Concern[]
+  units       Unit[]
+  mappings    SiteMapping[]
 
   @@map("sites")
+}
+
+// A site has several units (e.g. "SCHOOL BUS (AKURDI)"); all of them share the site's supervisor. Names are stored upper-case.
+model Unit {
+  id        Int      @id @default(autoincrement())
+  siteId    Int      @map("site_id")
+  name      String
+  createdAt DateTime @default(now()) @map("created_at")
+  site      Site     @relation(fields: [siteId], references: [id])
+  drivers   Driver[]
+
+  @@unique([siteId, name])
+  @@map("units")
+}
+
+// How the SFM sheet's Customer Name (and optionally Unit Name) maps to a site. unit null = every row of that customer.
+// Migration adds: UNIQUE (customer, COALESCE(unit, '')).
+model SiteMapping {
+  id        Int      @id @default(autoincrement())
+  customer  String   // upper-case, spaces squashed
+  unit      String?  // upper-case, spaces squashed
+  siteId    Int      @map("site_id")
+  createdAt DateTime @default(now()) @map("created_at")
+  site      Site     @relation(fields: [siteId], references: [id], onDelete: Cascade)
+
+  @@map("site_mappings")
 }
 
 model User {
@@ -109,6 +141,8 @@ model Driver {
   name        String
   phone       String?                               // 10 digits when present (CHECK in migration); missing for some imported drivers
   location    String                                // site location
+  unitId      Int?      @map("unit_id")             // the unit inside the site this driver works at (cleared when the driver changes site)
+  unit        Unit?     @relation(fields: [unitId], references: [id])
   birthDate   DateTime? @map("birth_date") @db.Date
   blacklisted Boolean   @default(false)
   source      Source    @default(MANUAL)
@@ -162,13 +196,12 @@ model License {
 }
 
 // Images/PDFs of a license. s3Key is null for imported drivers who have no document yet.
+// Bulk license data comes in via sheet import and is verified before upload; no OCR scanning is planned.
 model LicenseDocument {
   id            Int      @id @default(autoincrement())
   licenseId     Int      @map("license_id")
   s3Key         String?  @map("s3_key")
   fileName      String?  @map("file_name")
-  ocrRaw        Json?    @map("ocr_raw")        // PaddleOCR output (Phase 5)
-  ocrConfidence Float?   @map("ocr_confidence")
   uploadedBy    Int?     @map("uploaded_by")
   uploadedAt    DateTime @default(now()) @map("uploaded_at")
   license       License  @relation(fields: [licenseId], references: [id])
@@ -209,9 +242,25 @@ model Concern {
   site       Site          @relation(fields: [siteId], references: [id])
   raiser     User          @relation("ConcernRaisedBy", fields: [raisedBy], references: [id])
   router     User?         @relation("ConcernRoutedTo", fields: [routedTo], references: [id])
+  level      Int           @default(1)                       // highest level reached: 1 Senior Manager, 2 DGM, 3 Admin, 4 Super Admin
+  levelSince DateTime      @default(now()) @map("level_since") // when it reached that level: the 48 hours count from here
+  escalations ConcernEscalation[]
 
   @@index([status, siteId])
   @@map("concerns")
+}
+
+// One row each time a concern moves up, with the note about who did not act.
+model ConcernEscalation {
+  id        Int      @id @default(autoincrement())
+  concernId Int      @map("concern_id")
+  level     Int      // the level it moved TO
+  at        DateTime
+  note      String
+  concern   Concern  @relation(fields: [concernId], references: [id], onDelete: Cascade)
+
+  @@index([concernId])
+  @@map("concern_escalations")
 }
 
 model Notification {

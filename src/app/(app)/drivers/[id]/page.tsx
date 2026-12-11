@@ -30,11 +30,12 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
   if (!d) notFound();
   const mayOpenDocument = svc.inScope(u, d); // the scan stays with the driver's site, Senior Manager, DGM and Admin
   const own = svc.isOwnSiteDriver(u, d);
-  const [remark, bl, sites, lic] = await Promise.all([
+  const [remark, bl, sites, lic, hold] = await Promise.all([
     d.blacklisted ? svc.latestRemark(d.id) : null,
     svc.blacklistHistory(d.id),
     svc.siteHistory(d.id),
     svc.licenseDetail(d.id),
+    own ? svc.concernCooldown(d.id) : null,
   ]);
   const canViewDoc = mayOpenDocument && lic?.has_file;
   const canUpdateLicense = own || isAdmin(u);
@@ -67,6 +68,7 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
         <dl className="facts mt-8 border-t pt-6">
           <Fact label="Phone">{d.phone || <span className="font-normal text-muted-foreground">Not on record</span>}</Fact>
           <Fact label="Location">{d.location || "—"}</Fact>
+          <Fact label="Unit">{d.unit || <span className="font-normal text-muted-foreground">Not on record</span>}</Fact>
           <Fact label="Cluster">{d.cluster_name ?? "—"}</Fact>
           {(isTop(u) || u.role === "SENIOR_MANAGER") && d.site_name && (
             <Fact label={d.site_supervisors?.includes(",") ? "Site supervisors" : "Site supervisor"}>{d.site_supervisors ?? <span className="font-normal text-muted-foreground">None assigned</span>}</Fact>
@@ -130,9 +132,13 @@ export default async function DriverPage({ params, searchParams }: { params: Pro
           {own && (
             <section>
               <h2>Raise a concern</h2>
-              <p className="mut mb-4">Goes to your Senior Manager with a saved record. Be factual and professional.</p>
-              <form className="f" action={concernAction}><input type="hidden" name="id" value={d.id} />
-                <textarea name="text" required placeholder="Describe the concern…" aria-label="Concern" /><div><button className="navy">Raise concern</button></div></form>
+              <p className="mut mb-4">Goes to your Senior Manager with a saved record. Be factual and professional. Only one concern per driver can be open at a time for 7 days.</p>
+              {hold ? (
+                <div className="msg warn !mb-0" role="status"><span>{hold.message}</span></div>
+              ) : (
+                <form className="f" action={concernAction}><input type="hidden" name="id" value={d.id} />
+                  <textarea name="text" required placeholder="Describe the concern…" aria-label="Concern" /><div><button className="navy">Raise concern</button></div></form>
+              )}
             </section>
           )}
 

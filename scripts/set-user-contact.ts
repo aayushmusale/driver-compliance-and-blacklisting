@@ -1,6 +1,7 @@
 // Sets the sign-in phone / email of a user, or creates the ADMIN. A Clerk login is linked to a user by these.
 //   npx tsx scripts/set-user-contact.ts "NAKUL JADHAV" --phone 9876543210 --email nakul@example.com
 //   npx tsx scripts/set-user-contact.ts "FULL NAME" --create-admin --phone 9876543210
+//   npx tsx scripts/set-user-contact.ts "SUPER ADMIN" --create-super-admin --email name@example.com   (the top role: last stop of an unanswered concern)
 //   npx tsx scripts/set-user-contact.ts --list-missing        users with neither phone nor email
 // Name must match exactly one user (case-insensitive). Phone = 10 digits. Changing a contact unlinks nothing by itself.
 import "dotenv/config";
@@ -29,11 +30,12 @@ const prisma = new PrismaClient({ adapter: new PrismaPg({ connectionString: proc
     if (phone === undefined && email === undefined) throw new Error("Give --phone and/or --email.");
 
     let user = (await prisma.user.findMany({ where: { name: { equals: name, mode: "insensitive" } } }));
-    if (a.includes("--create-admin")) {
+    if (a.includes("--create-admin") || a.includes("--create-super-admin")) {
+      const role = a.includes("--create-super-admin") ? "SUPER_ADMIN" : "ADMIN";
       if (user.length) throw new Error(`A user named ${name} already exists (${user[0].role}).`);
-      const created = await prisma.user.create({ data: { name, role: "ADMIN", phone, email } });
-      await prisma.audit.create({ data: { action: "USER_CREATED", detail: `ADMIN ${name} created` } });
-      console.log(`Created ADMIN ${created.name} (id ${created.id}).`);
+      const created = await prisma.user.create({ data: { name, role, phone, email } });
+      await prisma.audit.create({ data: { action: "USER_CREATED", detail: `${role} ${name} created` } });
+      console.log(`Created ${role} ${created.name} (id ${created.id}).`);
       return;
     }
     if (user.length !== 1) throw new Error(user.length ? `${user.length} users are named ${name}; refusing to guess.` : `No user named ${name}.`);

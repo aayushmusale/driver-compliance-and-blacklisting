@@ -2,10 +2,11 @@ import { requireUser, roleLabel } from "@/lib/auth";
 import { isAdmin, isTop } from "@/lib/roles";
 import { adminData, listAccessRequests, unlinkedUsers } from "@/lib/service";
 import { emailOverview } from "@/lib/outbox";
-import { accessAction, approveAccessAction, moveSiteAction, rejectAccessAction, runCheckAction, sendEmailsNowAction } from "@/app/actions";
+import { accessAction, addSiteMappingAction, approveAccessAction, moveSiteAction, rejectAccessAction, removeSiteMappingAction, runCheckAction, sendEmailsNowAction } from "@/app/actions";
 import { Flash, PageHeader, Section } from "@/components/ui";
 import { Badge } from "@/components/ui/badge";
-import { StaffUpload } from "@/components/staff-upload";
+import { SheetUpload } from "@/components/sheet-upload";
+import { listSiteMappings, listSiteUnits } from "@/lib/sfm-import";
 
 export default async function Admin({ searchParams }: { searchParams: Promise<{ ok?: string; err?: string }> }) {
   const u = await requireUser();
@@ -17,6 +18,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
   const decided = requests.filter((r) => r.status !== "PENDING").slice(0, 10);
   const people = pending.length ? await unlinkedUsers(u) : [];
   const mail = await emailOverview();
+  const [mappings, siteUnits] = await Promise.all([listSiteMappings(), listSiteUnits()]);
   return (
     <>
       <PageHeader title="Admin">Site and cluster mapping, who can open the dashboard, and the license expiry check.</PageHeader>
@@ -85,9 +87,44 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
         )}
       </Section>
 
-      <Section title="Add staff from a sheet" meta="Supervisors, Senior Managers and DGMs">
-        <p className="mut mb-5 max-w-[68ch]">Upload an Excel sheet in the template format to add people, or to add the email and number of people who are already in the system. You see a preview first; nothing is saved until you import.</p>
-        <StaffUpload />
+      <Section title="Upload a sheet" meta="Drivers, units, supervisors and staff in one place">
+        <p className="mut mb-5 max-w-[68ch]">You see a preview first; nothing is saved until you import, and then everything is saved together or not at all.</p>
+        <SheetUpload />
+      </Section>
+
+      <Section title="Sheet to site mapping" meta="How the sheet's Customer Name and Unit Name decide the site">
+        <p className="mut mb-5 max-w-[68ch]">Leave Unit empty to send every row of a customer to one site. A customer with several sites (Bajaj, Tata Motors) needs one line per Unit Name. Units themselves are created from the sheet and listed under each site.</p>
+        <div className="overflow-x-auto">
+          <table>
+            <thead><tr><th>Customer Name (sheet)</th><th>Unit Name (sheet)</th><th>Site</th><th></th></tr></thead>
+            <tbody>
+              {mappings.map((m) => (
+                <tr key={m.id}>
+                  <td className="font-medium">{m.customer}</td><td>{m.unit ?? <span className="text-muted-foreground">Any unit</span>}</td><td>{m.site.name}</td>
+                  <td><form action={removeSiteMappingAction}><input type="hidden" name="id" value={m.id} /><button className="ghost btn-sm">Remove</button></form></td>
+                </tr>
+              ))}
+              <tr>
+                <td colSpan={4}>
+                  <form action={addSiteMappingAction} className="flex flex-wrap items-center gap-2">
+                    <input name="customer" placeholder="Customer Name" aria-label="Customer Name" className="!w-60" required />
+                    <input name="unit" placeholder="Unit Name (optional)" aria-label="Unit Name" className="!w-52" />
+                    <select name="site" defaultValue="" aria-label="Site" className="!w-64" required><option value="" disabled>Choose a site</option>{a.sites.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
+                    <button className="btn-sm">Add mapping</button>
+                  </form>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <div className="mt-8 overflow-x-auto">
+          <table>
+            <thead><tr><th>Site</th><th>Driver ID prefix</th><th>Units</th></tr></thead>
+            <tbody>{siteUnits.map((s) => (
+              <tr key={s.id}><td className="font-medium">{s.name}</td><td className="font-mono text-[0.78rem]">{s.code ?? <span className="text-red-700">not set</span>}</td><td>{s.units.length ? s.units.map((x) => x.name).join(", ") : <span className="text-muted-foreground">None yet</span>}</td></tr>
+            ))}</tbody>
+          </table>
+        </div>
       </Section>
 
       <Section title="Email notifications" meta="Blacklisting is emailed to every user who has an email address">
@@ -102,7 +139,7 @@ export default async function Admin({ searchParams }: { searchParams: Promise<{ 
           <div><dt>Failed after 5 tries</dt><dd className={mail.failed ? "text-red-700" : ""}>{mail.failed}</dd></div>
           <div><dt>Users without an email</dt><dd>{mail.usersWithoutEmail}</dd></div>
         </dl>
-        {mail.usersWithoutEmail > 0 && <p className="mut mt-3">People without an email address cannot be emailed. Add their emails with the staff sheet below.</p>}
+        {mail.usersWithoutEmail > 0 && <p className="mut mt-3">People without an email address cannot be emailed. Add their emails with the staff template in the upload above.</p>}
         {mail.recentFailures.length > 0 && (
           <ul className="list mt-5 text-sm">{mail.recentFailures.map((f, i) => (
             <li key={i} className="!py-2"><b className="font-semibold">{f.toEmail}</b> <span className="text-muted-foreground">· {f.subject} · {f.status === "FAILED" ? "failed" : `retrying (try ${f.attempts})`}</span><br /><span className="text-muted-foreground">{f.lastError}</span></li>

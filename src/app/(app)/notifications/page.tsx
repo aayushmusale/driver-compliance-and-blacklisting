@@ -7,9 +7,9 @@ import { cn } from "@/lib/utils";
 
 const LABEL: Record<string, string> = {
   EXPIRED: "License expired", EXPIRING: "License expiring", BLACKLIST: "Blacklisted", UNBLOCK: "Unblocked",
-  CONCERN: "New concern", CONCERN_UPDATE: "Concern update", INCOMPLETE_PROFILE: "Profile incomplete",
+  CONCERN: "New concern", CONCERN_UPDATE: "Concern update", INCOMPLETE_PROFILE: "Profile incomplete", SHEET_IMPORT: "Sheet import", CONCERN_ESCALATED: "Concern escalated",
 };
-const TONE: Record<string, string> = { EXPIRED: "bg-red-600", BLACKLIST: "bg-red-900", EXPIRING: "bg-amber-500", CONCERN: "bg-amber-500", INCOMPLETE_PROFILE: "bg-amber-500" };
+const TONE: Record<string, string> = { EXPIRED: "bg-red-600", BLACKLIST: "bg-red-900", EXPIRING: "bg-amber-500", CONCERN: "bg-amber-500", INCOMPLETE_PROFILE: "bg-amber-500", CONCERN_ESCALATED: "bg-red-700" };
 
 // The whole row is the button: opening it goes to the driver and marks the notification read.
 function Item({ n }: { n: { id: number; kind: string; message: string; read: boolean; created_at: Date; driver_id: number | null } }) {
